@@ -1,0 +1,27 @@
+[Unit]
+Description=Respaldo de la configuracion de OpenCode
+# network.target y no network-online.target: el mismo criterio que backup.service.
+# Un timer que dispara de madrugada no necesita esperar a que la red este "online",
+# y wait-online retrasa el arranque.
+After=network.target
+
+[Service]
+# Type=oneshot NO es cosmetica: con el default (simple, que es lo que pasa cuando
+# Type= se ignora) systemd da el servicio por arrancado en cuanto el proceso existe
+# y no aplica TimeoutStartSec. Con oneshot la unidad se queda "activando" y ahi SI
+# aplica, con el limite por defecto de 90 s. El 2026-08-27 un backup tardo 3675 s
+# contra ese limite invisible.
+Type=oneshot
+TimeoutStartSec=infinity
+
+# El guion inicial hace que systemd NO falle la unidad si el archivo no existe: el
+# script avisa el suyo y sigue sin notificar, en vez de dar un error criptico sobre
+# un archivo ausente.
+EnvironmentFile=-/etc/ciber/backup.env
+
+# Corre como root a proposito: el remoto `google:` de rclone solo esta en la config
+# de root, y backup.env es 600 root. Ver la cabecera del script.
+ExecStart=/usr/local/bin/backup-opencode.sh
+
+[Install]
+WantedBy=multi-user.target

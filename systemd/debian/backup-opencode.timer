@@ -1,0 +1,15 @@
+[Unit]
+Description=Respaldo diario de la configuracion de OpenCode
+
+[Timer]
+# 03:30, para no competir con los otros dos: datos a las 18:00 (backup.timer) y
+# musica a las 04:00 (backup-musica.timer). Este tarda segundos en el modo por
+# defecto; solo el `--with-history` movido a mano pesa decenas de MB.
+OnCalendar=*-*-* 03:30:00
+# Persistent=true: si el servidor estaba apagado a esa hora, dispara al arrancar en
+# vez de saltarse el dia en silencio.
+Persistent=true
+Unit=backup-opencode.service
+
+[Install]
+WantedBy=timers.target

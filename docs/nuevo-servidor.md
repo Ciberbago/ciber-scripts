@@ -15,6 +15,7 @@ después de un fallo, así que los pasos van numerados y se pueden seguir uno a 
 | [5. `.env` de los stacks](#5-env-de-los-stacks) | Los 41 valores, del gestor | Siempre |
 | [6. rclone](#6-rclone) | Copiar el `rclone.conf` del servidor viejo | Siempre, o no hay respaldo |
 | [7. Restaurar](#7-restaurar-y-arrancar) | `restore.sh` y levantar | Siempre |
+| [8. OpenCode](#8-opencode-config-credenciales-e-historial) | Config y credenciales de OpenCode | Si lo usas |
 
 Y al final: [montar el disco](#montar-el-disco-de-multimedia) ·
 [qué no vuelve de un respaldo](#qué-no-vuelve-de-un-respaldo) ·
@@ -75,9 +76,11 @@ Eso instala Ansible, clona este repo en `~/.local/share/ciber-scripts` y aplica
 `site-debian.yml`. Deja:
 
 - El sistema base, fish, neovim, Tailscale, Docker Engine, containerd y compose.
-- `/usr/local/bin/backup-datos.sh`, `restore.sh` y `backup-musica.sh`.
+- `/usr/local/bin/backup-datos.sh`, `restore.sh`, `backup-musica.sh` y
+  `backup-opencode.sh`.
 - `/etc/ciber/data-map.conf`, que dice qué se respalda.
-- `backup.timer` (18:00) y `backup-musica.timer` (04:00).
+- `backup.timer` (18:00), `backup-opencode.timer` (03:30) y `backup-musica.timer`
+  (04:00).
 
 Dos pasos manuales que te recuerda el propio playbook:
 
@@ -211,6 +214,41 @@ ls -ld /mnt/prueba/vibecode/data     # debe decir 777
 rm -rf /mnt/prueba
 ```
 
+## 8. OpenCode (config, credenciales e historial)
+
+Esto **no** viaja en `docker-data.tar.gz`: ese respaldo dice en su primera línea
+"los datos de /opt/docker, y nada mas" y no mira `/home`. OpenCode tiene su propio
+tarball en `google:rclone/opencode/`, que sube `backup-opencode.timer` a las 03:30.
+
+`ciber-apply` reinstala el **programa**, no los datos. Después de formatear, la
+config hay que traerla:
+
+```bash
+rclone copy google:rclone/opencode/opencode-config.tar.gz .
+rclone copy google:rclone/opencode/MANIFEST.txt .
+awk -F': *' '/^tarball:/{f=$2} /^sha256:/{print $2"  "f}' MANIFEST.txt | sha256sum -c -
+sudo tar -xzf opencode-config.tar.gz -C /
+sudo chown -R jaime:jaime ~/.config/opencode ~/.local/share/opencode \
+                             ~/.gemini/config ~/.opencode
+(cd ~/.config/opencode && npm ci)
+```
+
+El binario no se respalda (246 MB regenerables): reinstálalo aparte.
+
+Tres cosas que se pierden si te saltas este paso, y **ninguna da error**:
+
+- Las **skills**. `~/.config/opencode/skills/*/SKILL.md` son symlinks a
+  `~/.gemini/config/skills/`. Si restauras solo la primera ruta, el symlink queda
+  roto y la skill simplemente no aparece. Por eso el tarball lleva las dos.
+- Las **credenciales de integración**: viven en la tabla `credential` de
+  `opencode.db`, no en `auth.json`. El script las vuelca aparte justamente por eso.
+- El **historial de sesiones**, que solo viene si el tarball se hizo con
+  `--with-history`. Por defecto no: son ~83 MB comprimidos (la base pasa de 2.3 GB
+  a 356 MB al compactarla).
+
+El tarball **contiene secretos** (claves de proveedor y tokens OAuth): la copia
+local queda en 600 y la carpeta de Drive debería estar restringida.
+
 ## Comprobar que quedó bien
 
 ```bash
@@ -254,6 +292,9 @@ escribiendo sobre un directorio vacío, sin dar ningún error. Por eso
 punto de datos quedó sin montar.
 
 ## Qué NO vuelve de un respaldo
+
+Esto habla del respaldo de **datos** (`docker-data.tar.gz`). La config de OpenCode
+tiene el suyo, aparte: ver el paso 8.
 
 Nada del código: eso está en git, y es la razón de que el respaldo no lo incluya.
 Tampoco:

@@ -77,6 +77,14 @@ cli_tools:
     desc: >-
       Sincroniza la musica del disco externo a Google Drive. Lo dispara
       backup-musica.timer a las 04:00, aparte del de datos a proposito.
+  - src: scripts/debian/backup-opencode.sh
+    dest: /usr/local/bin/backup-opencode.sh
+    desc: >-
+      Respaldo de la configuracion de OpenCode (agentes, skills, AGENTS.md global,
+      plugin de Telegram, credenciales y, con '--with-history', el historial de
+      sesiones). Sube un tarball a Drive con su sha256. Lo dispara
+      backup-opencode.timer a las 03:30. El respaldo de datos NO mira /home, asi
+      que sin este no se recupera nada de opencode tras un formateo.
   - src: scripts/debian/todoist.sh
     dest: /usr/local/bin/todoist.sh
     desc: >-

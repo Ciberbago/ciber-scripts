@@ -52,6 +52,11 @@ apt_packages:
 
   # --- Red y respaldo ---
   - rclone
+  # backup-opencode.sh lo necesita en el host para volcar la tabla `credential` y
+  # para el VACUUM INTO de opencode.db. backup-datos.sh NO lo usa (hace los
+  # snapshots SQLite desde python3), asi que hasta ahora no estaba declarado y el
+  # script fallaba en la guarda de dependencias.
+  - sqlite3
   - wakeonlan
 
   # --- Mantenimiento ---

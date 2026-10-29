@@ -16,14 +16,19 @@
 systemd_units_dir: systemd/debian
 
 # Unidades de sistema a habilitar en boot. Acepta las que vienen con los
-# paquetes (docker, tailscaled) y las del repo (backup, backup-musica).
+# paquetes (docker, tailscaled) y las del repo (backup, backup-musica,
+# backup-opencode).
 #
-# backup y backup-musica estan separadas a proposito: una empaqueta los datos de
-# los stacks y va a las 18:00, la otra sincroniza 7 GB de musica y va a las 04:00.
-# Juntas se pelearian por el disco y por el ancho de banda de Drive.
+# Las tres de respaldo estan separadas a proposito, y cada una a su hora:
+#   backup           18:00  datos de los stacks (SQLite/JSON) -> Drive
+#   backup-opencode  03:30  config de OpenCode (vive en /home, fuera del de datos)
+#   backup-musica    04:00  7 GB de musica del disco externo
+# Juntas se pelearian por el disco y por el ancho de banda de Drive, y un fallo
+# de una pareceria un fallo de la otra.
 systemd_units_enabled:
   - backup.timer
   - backup-musica.timer
+  - backup-opencode.timer
   - docker.service
   - containerd.service
   - tailscaled.service
