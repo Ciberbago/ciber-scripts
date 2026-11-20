@@ -118,9 +118,9 @@ Incluye cosas como:
 
 ## Termux
 
-Lo mismo pero en el teléfono: Fish, servidor SSH y ocho comandos para vídeo,
-descargas y red. Es la única parte del repo que **no** se instala con Ansible,
-porque Termux no tiene `sudo` ni `/etc`.
+Lo mismo pero en el teléfono: Fish, servidor SSH y nueve comandos para vídeo,
+descargas, PDF y red. Es la única parte del repo que **no** se instala con
+Ansible, porque Termux no tiene `sudo` ni `/etc`.
 
 ```
 bash <(curl -L url.jaimelopez.top/termux)
@@ -130,8 +130,9 @@ El script instala los paquetes, pide el permiso de almacenamiento, deja Fish com
 shell y pone los comandos en `~/bin` con permisos `700`. **Conserva** lo que ya
 exista, así que para actualizarlos está `ciber-update`, que sí sobrescribe.
 
-Los ocho comandos: `ciber-help` (que es la ayuda en el propio teléfono),
-`ciber-update`, `ffm-tui` para vídeo, `yt-tui` para descargas, `yt-share` para
+Los nueve comandos: `ciber-help` (que es la ayuda en el propio teléfono),
+`ciber-update`, `ffm-tui` para vídeo, `pdf-tui` para quitarle la contraseña a un
+PDF y poder compartirlo, `yt-tui` para descargas, `yt-share` para
 lo que compartes con Termux, `termux-ssh` para el servidor SSH del móvil
 (puerto 8022), `net-tui` para red y Wake-on-LAN, y `ssh-tui` para tus conexiones
 guardadas por alias.

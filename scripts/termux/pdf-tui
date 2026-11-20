@@ -1,0 +1,641 @@
+#!/usr/bin/env bash
+
+# pdf-tui - quita la contraseña de un PDF para poder compartirlo.
+#
+# Esto no es descifrado: es quitar el envoltorio de cifrado de un PDF que ya se
+# puede abrir con una contraseña que se conoce, para reescribirlo sin ella. El
+# contenido no se toca: qpdf --decrypt reescribe los mismos objetos descifrados
+# y quita el diccionario de cifrado. La firma digital, si la había, queda
+# invalidada, porque un archivo firmado no puede cambiar sin romperla.
+#
+# El trabajo lo hace qpdf (pkg install qpdf). Si falta, el script lo ofrece
+# instalar, igual que ffm-tui hace con ffmpeg.
+#
+# ---------------------------------------------------------------------------
+# La contraseña NO va nunca en la línea de órdenes
+# ---------------------------------------------------------------------------
+#
+# qpdf --password=CLAVE es lo que escribe todo el mundo, y es un error: la línea
+# de órdenes es world-readable en /proc y cualquier otro proceso de la máquina
+# puede leerla mientras dure el comando. Aquí la contraseña se pide con read -s
+# (sin eco), se guarda solo en memoria y se pasa con --password-file=-, que la
+# lee de la entrada estándar. Lo que sale del pipe nunca se ve en ps.
+#
+# Consecuencia: no hay bandera para escribir la contraseña como argumento, y es
+# a propósito. Para el uso no interactivo está --password-env, que la lee de una
+# variable de entorno.
+#
+# ---------------------------------------------------------------------------
+# El original no se sobrescribe nunca, salvo que se lo pidas
+# ---------------------------------------------------------------------------
+#
+# Por defecto la salida es ARCHIVO_sin_clave.pdf en la misma carpeta. qpdf
+# escribe primero en un temporal de esa misma carpeta y el temporal solo se
+# renombra si qpdf terminó bien: un fallo deja el PDF original intacto y no
+# deja un medio archivo con nombre de bueno. --in-place es la única forma de
+# tocar el original, y hay que escribir REEMPLAZAR para confirmar.
+
+set -u
+shopt -s nullglob nocaseglob
+
+SCRIPT_NAME="pdf-tui"
+VERSION="2026.10.16-1"
+
+# Intentos de contraseña por archivo. Tres es poco y es suficiente: en un lote,
+# lo que falla casi siempre no es la contraseña, sino un PDF que ya estaba libre
+# o un archivo que no es un PDF.
+MAX_ATTEMPTS=3
+
+OUT_PATH=""
+IN_PLACE=0
+ASSUME_YES=0
+PASSWORD_ENV="PDFTUI_PASSWORD"
+
+PASSWORD=""
+PASSWORD_SET=0
+PASSWORD_FROM_ENV=0
+# Presupuesto de intentos por archivo, no por toda la corrida: en un lote de
+# veinte PDF, que uno se quede sin clave no puede impedir preguntar por los
+# otros diecinueve. Se reinicia en cada archivo de la lista.
+PASS_TRIES=0
+
+FILES=()
+QPDF_LOG=""
+QPDF_ERROR=""
+QPDF_WARNING=""
+N_OK=0
+N_FAIL=0
+N_SKIP=0
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]] && command -v tput >/dev/null 2>&1; then
+    B=$(tput bold 2>/dev/null || true)
+    R=$(tput sgr0 2>/dev/null || true)
+    VERDE=$(tput setaf 2 2>/dev/null || true)
+    AMAR=$(tput setaf 3 2>/dev/null || true)
+    ROJO=$(tput setaf 1 2>/dev/null || true)
+    CIAN=$(tput setaf 6 2>/dev/null || true)
+    GRIS=$(tput setaf 8 2>/dev/null || true)
+else
+    B=""; R=""; VERDE=""; AMAR=""; ROJO=""; CIAN=""; GRIS=""
+fi
+
+die() {
+    printf '%sError: %s%s\n' "$ROJO" "$1" "$R" >&2
+    exit 1
+}
+
+is_termux() {
+    [[ -n "${PREFIX:-}" && -d "${PREFIX:-}/bin" ]] || command -v pkg >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------------------
+# qpdf
+# ---------------------------------------------------------------------------
+
+ensure_dependencies() {
+    command -v qpdf >/dev/null 2>&1 && return 0
+
+    if ! is_termux; then
+        die "Falta qpdf. Instálalo con el gestor de paquetes de tu sistema."
+    fi
+
+    printf 'qpdf no está instalado. Se instalará con pkg.\n'
+    if ! pkg update -y || ! pkg install -y qpdf; then
+        die "No se pudo instalar qpdf."
+    fi
+    command -v qpdf >/dev/null 2>&1 || die "qpdf sigue sin estar disponible."
+}
+
+# --is-encrypted sale con 0 si lo está y con 3 si no. Sale con 2 lo que no es un
+# PDF, así que un 2 aquí no se confunde con "está cifrado".
+is_encrypted() {
+    qpdf --is-encrypted "$1" >/dev/null 2>&1
+}
+
+# --requires-password sale con 0 si el archivo se abre sin contraseña y con 3 si
+# la pide. Hay PDF cifrados que NO piden contraseña: los que solo tienen clave de
+# propietario, que es el caso de casi todos los "no se puede imprimir" y "no se
+# puede copiar". Esos también necesitan --decrypt.
+needs_password() {
+    ! qpdf --requires-password "$1" >/dev/null 2>&1
+}
+
+# qpdf sale con 3 cuando lo único que hubo fueron avisos, y eso no es un fallo.
+# Cualquier otro código distinto de 0 sí lo es, y el 2 es "el archivo no se
+# procesó", entre ellos la contraseña incorrecta.
+qpdf_ok() {
+    local status="$1"
+    ((status == 0 || status == 3))
+}
+
+is_pdf() {
+    case "$1" in
+        *.pdf|*.PDF) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+format_bytes() {
+    awk -v bytes="${1:-0}" 'BEGIN {
+        if (bytes < 1024) printf "%.0f B", bytes;
+        else if (bytes < 1024^2) printf "%.1f KB", bytes / 1024;
+        else if (bytes < 1024^3) printf "%.1f MB", bytes / (1024^2);
+        else printf "%.1f GB", bytes / (1024^3);
+    }'
+}
+
+file_size() {
+    stat -c '%s' "$1" 2>/dev/null || stat -f '%z' "$1" 2>/dev/null || printf '0'
+}
+
+# Lo único que devuelve el error de qpdf que significa "esa no era".
+error_is_password() {
+    [[ "$1" == *"invalid password"* ]]
+}
+
+# ---------------------------------------------------------------------------
+# Los archivos
+# ---------------------------------------------------------------------------
+
+collect_files() {
+    FILES=()
+    local dir file
+
+    for dir in "$PWD" "${HOME:-}/storage/downloads" "${HOME:-}/storage/shared/Download"; do
+        [[ -d "$dir" ]] || continue
+        for file in "$dir"/*; do
+            [[ -f "$file" ]] || continue
+            is_pdf "$file" || continue
+            FILES+=("$file")
+        done
+    done
+}
+
+select_files() {
+    local i answer part index j
+    local repetido=0
+    local -a candidatos=()
+
+    collect_files
+    candidatos=("${FILES[@]}")
+
+    if ((${#candidatos[@]} == 0)); then
+        die "No encontré PDFs en el directorio actual ni en las descargas."
+    fi
+
+    printf '\n%s%s%s\n\n' "$B$CIAN" 'PDFs encontrados:' "$R"
+    # Ojo con el recuento: printf reutiliza el formato cuando sobran
+    # argumentos, y una línea de más sale con un número que no es el de nada.
+    for i in "${!candidatos[@]}"; do
+        if is_encrypted "${candidatos[$i]}"; then
+            printf '  %s%2d)%s %s%s%s%s\n' "$VERDE" "$((i + 1))" "$R" \
+                "${candidatos[$i]}" "$GRIS" '  (pide contraseña)' "$R"
+        else
+            printf '  %s%2d)%s %s%s%s%s\n' "$GRIS" "$((i + 1))" "$R" \
+                "${candidatos[$i]}" "$GRIS" '  (ya está libre)' "$R"
+        fi
+    done
+    printf '\n'
+
+    while true; do
+        # Si stdin se acaba (un pipe vacío, otro script) no se puede elegir
+        # nada. Sin mensaje se Benedice el return y parece que funcionó.
+        read -r -p 'Elige uno o varios (1,3 5), "todos", o q para salir: ' answer ||
+            die 'No se eligió ningún archivo.'
+        [[ "$answer" == q || "$answer" == Q ]] && exit 0
+
+        if [[ "$answer" == todos || "$answer" == TODOS || "$answer" == all ]]; then
+            FILES=("${candidatos[@]}")
+            return 0
+        fi
+
+        FILES=()
+        answer="${answer//,/ }"
+        local malo=0
+        for part in $answer; do
+            if [[ ! "$part" =~ ^[0-9]+$ ]] || ((part < 1 || part > ${#candidatos[@]})); then
+                malo=1
+                break
+            fi
+            index="${candidatos[$((part - 1))]}"
+            repetido=0
+            for j in "${FILES[@]}"; do
+                [[ "$j" == "$index" ]] && repetido=1 && break
+            done
+            ((repetido)) || FILES+=("$index")
+        done
+
+        if ((malo)); then
+            printf '%sEse número no está en la lista.%s\n' "$AMAR" "$R"
+            continue
+        fi
+        ((${#FILES[@]} > 0)) && return 0
+        printf '%sNo has elegido nada.%s\n' "$AMAR" "$R"
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Lo que se ve del archivo
+# ---------------------------------------------------------------------------
+
+show_info() {
+    local file="$1" pages
+
+    pages=$(qpdf --show-npages "$file" 2>/dev/null || true)
+
+    printf '\n%s%s%s\n' "$B" "$file" "$R"
+    printf '  Tamaño:  %s%s%s\n' "$VERDE" "$(format_bytes "$(file_size "$file")")" "$R"
+    [[ -n "$pages" ]] && printf '  Páginas: %s%s%s\n' "$VERDE" "$pages" "$R"
+
+    if ! is_encrypted "$file"; then
+        printf '  Cifrado: %sno%s\n' "$GRIS" "$R"
+    elif needs_password "$file"; then
+        printf '  Cifrado: %ssí, y hace falta contraseña para abrirlo%s\n' "$AMAR" "$R"
+    else
+        printf '  Cifrado: %ssí, pero se abre sin contraseña%s\n' "$AMAR" "$R"
+        printf '  %s(permisos del propietario: sin imprimir, copiar ni editar)%s\n' "$GRIS" "$R"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# La contraseña
+# ---------------------------------------------------------------------------
+
+# Se escribe en PASSWORD y no se devuelve por stdout a propósito: así no puede
+# acabar en una tubería ni en un log por accidente.
+ask_password() {
+    local first='' second=''
+
+    printf 'Contraseña: ' >&2
+    IFS= read -r -s first || true
+    printf '\n' >&2
+
+    # Se repite solo si hay alguien delante. En un pipe o desde otro script,
+    # escribir dos veces la misma contraseña no aporta nada.
+    if [[ -t 0 ]]; then
+        printf 'Repite la contraseña: ' >&2
+        IFS= read -r -s second || true
+        printf '\n' >&2
+        if [[ "$first" != "$second" ]]; then
+            printf '%sNo coinciden.%s\n' "$ROJO" "$R" >&2
+            return 1
+        fi
+    fi
+
+    PASSWORD="$first"
+    return 0
+}
+
+# Poner la contraseña una vez para todo el lote: con varios PDF es lo normal,
+# casi siempre es la misma, y preguntarla otra vez por cada archivo es ruido.
+#
+# El orden importa. Primero la variable de entorno, que es el camino de los
+# scripts y no necesita terminal. Solo si no está, o si estaba y ha resultado
+# ser falsa, se pregunta. Preguntar primero y luego mirar la variable sería
+# molestar a quien ya la tiene puesta.
+ensure_password() {
+    local tries=0
+
+    ((PASSWORD_SET)) && return 0
+    ((PASS_TRIES >= MAX_ATTEMPTS)) && return 1
+
+    if [[ -n "${!PASSWORD_ENV:-}" ]]; then
+        PASSWORD="${!PASSWORD_ENV}"
+        PASSWORD_SET=1
+        PASSWORD_FROM_ENV=1
+        PASS_TRIES=$((PASS_TRIES + 1))
+        return 0
+    fi
+
+    # Sin terminal no hay a quién preguntar. No se puede insistir.
+    [[ -t 0 ]] || return 1
+
+    while ((tries < MAX_ATTEMPTS)); do
+        tries=$((tries + 1))
+        PASS_TRIES=$((PASS_TRIES + 1))
+        if ask_password; then
+            PASSWORD_SET=1
+            return 0
+        fi
+        printf '%sVuelvo a preguntar.%s\n' "$AMAR" "$R"
+    done
+    return 1
+}
+
+# ---------------------------------------------------------------------------
+# La salida
+# ---------------------------------------------------------------------------
+
+output_for() {
+    local input="$1"
+
+    if ((IN_PLACE)); then
+        printf '%s' "$input"
+    elif [[ -n "$OUT_PATH" ]]; then
+        printf '%s' "$OUT_PATH"
+    else
+        printf '%s_sin_clave.pdf' "${input%.*}"
+    fi
+}
+
+confirm_overwrite() {
+    local output="$1" answer
+
+    [[ -e "$output" ]] || return 0
+    ((ASSUME_YES)) && return 0
+
+    printf '%sYa existe: %s%s\n' "$AMAR" "$output" "$R"
+    read -r -p '¿Sobrescribir? [s/N] ' answer || return 1
+    [[ "$answer" =~ ^[sS]$ ]]
+}
+
+confirm_in_place() {
+    local answer
+
+    ((ASSUME_YES)) && return 0
+    printf '\n%sVas a reemplazar el original.%s\n' "$ROJO" "$R"
+    printf 'Se le quita el cifrado, pero el nombre y el contenido se quedan.\n'
+    read -r -p 'Escribe REEMPLAZAR para confirmar: ' answer || return 1
+    [[ "$answer" == REEMPLAZAR ]]
+}
+
+# ---------------------------------------------------------------------------
+# El trabajo de verdad
+# ---------------------------------------------------------------------------
+
+# qpdf escribe en un temporal de la MISMA carpeta que la salida, y ese temporal
+# solo se renombra si qpdf terminó bien. Dos razones: un fallo no deja un PDF
+# truncado con nombre de bueno, y el rename es atómico, así que nunca hay medio
+# archivo en la carpeta de destino.
+run_qpdf() {
+    local input="$1" output="$2" dir base status
+    local temp_file
+
+    dir=$(dirname -- "$output")
+    base=$(basename -- "$output")
+    temp_file="${dir}/.$base.tmp.$$"
+
+    QPDF_ERROR=""
+    QPDF_WARNING=""
+
+    if [[ -n "$PASSWORD" ]]; then
+        printf '%s\n' "$PASSWORD" |
+            qpdf --password-file=- --decrypt "$input" "$temp_file" 2>"$QPDF_LOG"
+        status=$?
+    else
+        # Sin contraseña no se pasa la opción. qpdf prueba entonces la de
+        # usuario vacía, que es exactamente lo que necesitan los PDF que solo
+        # tienen clave de propietario.
+        qpdf --decrypt "$input" "$temp_file" 2>"$QPDF_LOG"
+        status=$?
+    fi
+
+    if qpdf_ok "$status"; then
+        # El código 3 es "solo avisos". No son un fallo, pero a veces explican
+        # por qué un PDF concreto ha quedado raro, así que se enseñan.
+        ((status == 3)) && QPDF_WARNING=$(<"$QPDF_LOG")
+    else
+        QPDF_ERROR=$(<"$QPDF_LOG")
+        rm -f "$temp_file"
+        return 1
+    fi
+
+    mv -f -- "$temp_file" "$output" || return 1
+    return 0
+}
+
+# Un PDF sin cifrar y bien formado es lo que hay que entregar. Si --check se
+# queja, es mejor enterarse aquí que cuando lo abra quien lo recibió.
+verify_output() {
+    local output="$1" status
+
+    qpdf --check "$output" >/dev/null 2>&1
+    status=$?
+    if ! qpdf_ok "$status"; then
+        printf '  %sAviso: qpdf --check no da el resultado por bueno. Ábrelo antes de compartirlo.%s\n' "$AMAR" "$R"
+        return 1
+    fi
+    printf '  %sVerificado: abre, no pide contraseña y está bien formado.%s\n' "$VERDE" "$R"
+    return 0
+}
+
+decrypt_one() {
+    local input="$1" output
+    local depth="${2:-0}"
+
+    # En un reintento por contraseña mala el archivo es el mismo y su ficha ya
+    # salió: repetirla solo ocupa pantalla.
+    ((depth == 0)) && show_info "$input"
+    # El presupuesto de intentos es por archivo: uno sin clave no puede
+    # impedir preguntar por los demás de un lote.
+    ((depth == 0)) && PASS_TRIES=0
+
+    if ! is_encrypted "$input"; then
+        printf '%sEste PDF no tiene contraseña. No hay nada que quitar.%s\n' "$AMAR" "$R"
+        N_SKIP=$((N_SKIP + 1))
+        return 0
+    fi
+
+    if ! needs_password "$input"; then
+        # Cifrado solo de propietario: se quita sin preguntar nada.
+        PASSWORD=''
+        PASSWORD_SET=1
+    elif ! ensure_password; then
+        printf '%sNo se pudo leer la contraseña.%s\n' "$ROJO" "$R"
+        N_FAIL=$((N_FAIL + 1))
+        return 1
+    fi
+
+    if ((IN_PLACE)); then
+        # El REEMPLAZAR se pide una vez, no en cada intento de contraseña.
+        if ((depth == 0)) && ! confirm_in_place; then
+            printf '%sCancelado.%s\n' "$AMAR" "$R"
+            N_SKIP=$((N_SKIP + 1))
+            return 0
+        fi
+        output="$input"
+    else
+        output=$(output_for "$input")
+        confirm_overwrite "$output" || {
+            printf '%sSe dejó como estaba.%s\n' "$AMAR" "$R"
+            N_SKIP=$((N_SKIP + 1))
+            return 0
+        }
+    fi
+
+    printf '\n%sQuitando la contraseña...%s\n' "$CIAN" "$R"
+    if ! run_qpdf "$input" "$output"; then
+        # Solo se reintenta cuando el motivo fue la contraseña. Si el archivo
+        # está corrupto, tres intentos de contraseña no lo arreglan, y preguntar
+        # tres veces una clave que ya se sabe correcta es solo ruido.
+        if error_is_password "$QPDF_ERROR" && ((PASS_TRIES < MAX_ATTEMPTS)); then
+            PASSWORD_SET=0
+            PASSWORD=''
+
+            # La del entorno ha resultado ser falsa. Si además no hay terminal,
+            # repetirla no iba a cambiar nada: es la misma cadena.
+            if ((PASSWORD_FROM_ENV)) && [[ ! -t 0 ]]; then
+                printf '%s%s no es la contraseña de este PDF y no hay terminal para preguntarla.%s\n' \
+                    "$ROJO" "$PASSWORD_ENV" "$R"
+                N_FAIL=$((N_FAIL + 1))
+                return 1
+            fi
+            PASSWORD_FROM_ENV=0
+
+            printf '%sEsa no era. Probando otra.%s\n' "$AMAR" "$R"
+            decrypt_one "$input" $((depth + 1))
+            return $?
+        fi
+
+        # El fallo se cuenta y se explica una sola vez, en el intento que ya no
+        # se repite. En los anteriores ya se dijo "esa no era", y tres bloques
+        # de error por el mismo archivo solo hacen ruido.
+        printf '%sNo se pudo quitar la contraseña.%s\n' "$ROJO" "$R"
+        [[ -n "$QPDF_ERROR" ]] && printf '%s\n' "$QPDF_ERROR" | sed 's/^/  /' >&2
+        N_FAIL=$((N_FAIL + 1))
+        return 1
+    fi
+
+    printf '%sHecho:%s %s\n' "$VERDE" "$R" "$output"
+    if [[ -n "$QPDF_WARNING" ]]; then
+        printf '%sAvisos de qpdf:%s\n' "$AMAR" "$R"
+        printf '%s\n' "$QPDF_WARNING" | sed 's/^/  /'
+    fi
+    verify_output "$output" || true
+    N_OK=$((N_OK + 1))
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Resumen
+# ---------------------------------------------------------------------------
+
+print_summary() {
+    local input
+
+    printf '\n%s%s%s\n' "$B$CIAN" 'Resumen' "$R"
+    printf '  Sin contraseña: %s%d%s\n' "$VERDE" "$N_OK" "$R"
+    ((N_FAIL > 0)) && printf '  Con fallo:     %s%d%s\n' "$ROJO" "$N_FAIL" "$R"
+    ((N_SKIP > 0)) && printf '  Sin tocar:     %s%d%s\n' "$AMAR" "$N_SKIP" "$R"
+
+    if ((IN_PLACE)); then
+        # Solo se dice que se reemplazó si de verdad se llegó a escribir algo.
+        # Con --in-place y un "no" en la confirmación, los originales siguen
+        # tan cifrados como estaban.
+        if ((N_OK > 0)); then
+            printf '\n%sEl original se reemplazó en su sitio.%s\n' "$GRIS" "$R"
+        else
+            printf '\n%sNo se tocó ningún original.%s\n' "$GRIS" "$R"
+        fi
+    else
+        printf '\n%sLos originales no se han tocado.%s\n' "$GRIS" "$R"
+        for input in "${FILES[@]}"; do
+            [[ -f "${input}_sin_clave.pdf" ]] && printf '  %s\n' "${input}_sin_clave.pdf"
+        done
+    fi
+    printf '\n'
+}
+
+# ---------------------------------------------------------------------------
+# Uso
+# ---------------------------------------------------------------------------
+
+usage() {
+    printf '%s\n' \
+        'Uso: pdf-tui [opción] [PDF ...]' \
+        '' \
+        'Quita la contraseña de un PDF que ya puedes abrir, para poder compartirlo.' \
+        'Sin argumentos, lista los PDF de la carpeta actual y de las descargas.' \
+        '' \
+        'Opciones:' \
+        '  --out RUTA     Nombre de la salida. Solo con un PDF de entrada' \
+        '  --in-place     Reemplaza el original en vez de crear otro archivo' \
+        '  --yes          No pregunta: sobrescribe y acepta el --in-place' \
+        '  --password-env NOMBRE' \
+        '                  Lee la contraseña de esa variable en vez de preguntarla.' \
+        '                  Por defecto PDFTUI_PASSWORD, para scripts y lotes' \
+        '  --version      La versión de este script, sin hacer nada' \
+        '  --help         Esta ayuda' \
+        '' \
+        'La contraseña nunca va en la línea de órdenes: se le pasa a qpdf por un' \
+        'pipe para que no se vea en ps. No hay bandera para escribirla como' \
+        'argumento, y es a propósito.' \
+        '' \
+        'La salida por defecto es ARCHIVO_sin_clave.pdf en la misma carpeta. El' \
+        'original no se toca nunca, salvo con --in-place.' \
+        '' \
+        'Hace falta qpdf, que este script ofrece instalar: pkg install qpdf'
+}
+
+# ---------------------------------------------------------------------------
+# Opciones
+# ---------------------------------------------------------------------------
+
+parse_args() {
+    QPDF_LOG=$(mktemp "${TMPDIR:-/tmp}/pdf-tui.XXXXXX") || die 'No se pudo crear el archivo temporal.'
+    trap 'rm -f "$QPDF_LOG"' EXIT
+
+    while (($# > 0)); do
+        case "$1" in
+            --out)
+                [[ -n "${2:-}" ]] || die '--out necesita una ruta.'
+                OUT_PATH="$2"
+                shift 2
+                ;;
+            --in-place) IN_PLACE=1; shift ;;
+            --yes|-y) ASSUME_YES=1; shift ;;
+            --password-env)
+                [[ -n "${2:-}" ]] || die '--password-env necesita un nombre.'
+                PASSWORD_ENV="$2"
+                shift 2
+                ;;
+            --version|-V) printf '%s %s\n' "$SCRIPT_NAME" "$VERSION"; exit 0 ;;
+            --help|-h) usage; exit 0 ;;
+            -*) die "Opción desconocida: $1" ;;
+            *)
+                [[ -f "$1" ]] || die "El archivo no existe: $1"
+                is_pdf "$1" || die "No parece ser un PDF: $1"
+                FILES+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if ((${#FILES[@]} == 0)); then
+        select_files
+    fi
+
+    [[ -n "$OUT_PATH" ]] && ((${#FILES[@]} > 1)) &&
+        die '--out solo vale con un PDF de entrada.'
+    [[ -n "$OUT_PATH" ]] && ((IN_PLACE)) &&
+        die 'No se pueden usar --out y --in-place a la vez.'
+
+    # Sin terminal no hay a quién preguntar, y eso es un problema si lo que hace
+    # falta es una contraseña. Se avisa en vez de quedarse esperando en silencio.
+    if [[ ! -t 0 && -z "${!PASSWORD_ENV:-}" ]]; then
+        printf '%sAviso: no hay terminal y %s no está definida.%s\n' "$AMAR" "$PASSWORD_ENV" "$R" >&2
+        printf 'Se usará la contraseña vacía, que solo sirve en PDF sin clave de apertura.\n' >&2
+    fi
+}
+
+# ---------------------------------------------------------------------------
+
+main() {
+    ensure_dependencies
+    parse_args "$@"
+
+    printf '\n%s%s%s\n' "$B$CIAN" "$SCRIPT_NAME" "$R"
+    printf '%s%s%s\n' "$GRIS" '==========================================' "$R"
+
+    local input
+    for input in "${FILES[@]}"; do
+        decrypt_one "$input"
+    done
+
+    print_summary
+
+    ((N_FAIL == 0)) || exit 1
+    exit 0
+}
+
+main "$@"

@@ -67,6 +67,18 @@ item 'ffm-tui video.mp4' \
 item 'ffm-tui /ruta/video.mp4' \
     'Permite comprimir con el preset personal, cambiar audio o copiar sin recodificar.'
 
+section 'PDF'
+item 'pdf-tui' \
+    'Quita la contraseña a un PDF que ya puedes abrir, para poder compartirlo. Sin argumentos lista los PDF de la carpeta actual y de las descargas.'
+item "pdf-tui 'informe.pdf'" \
+    'Quita la contraseña a ese PDF. La salida es informe_sin_clave.pdf y el original no se toca.'
+item 'pdf-tui --in-place' \
+    'Reemplaza el original en vez de crear otro archivo. Hay que escribir REEMPLAZAR para confirmar.'
+item 'pdf-tui --password-env MI_CLAVE' \
+    'Lee la contraseña de una variable en vez de preguntarla. La contraseña nunca va en la línea de órdenes: se le pasa a qpdf por un pipe para que no se vea en ps.'
+item 'pkg install qpdf' \
+    'Lo que hace el trabajo. Si falta, pdf-tui lo ofrece instalar.'
+
 section 'YT-DLP'
 item 'yt-tui' \
     'TUI para descargar vídeo o audio; guarda por defecto en ~/storage/downloads.'

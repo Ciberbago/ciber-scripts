@@ -1,6 +1,6 @@
 # Termux
 
-Las herramientas del teléfono: un bootstrap que deja Fish, SSH y ocho
+Las herramientas del teléfono: un bootstrap que deja Fish, SSH y nueve
 comandos, y la explicación de qué hace cada uno.
 
 Esta es la parte del repo que **no** se instala con Ansible. Los otros sistemas
@@ -33,7 +33,7 @@ hace cinco cosas **en este orden**:
 4. **`~/.hushlogin`.** Un archivo vacío que oculta el MOTD de Termux, para que al
    abrir una sesión solo se vea la bienvenida propia.
 5. **Los scripts.** Clona el repo con `--depth 1` en un directorio temporal,
-   instala los ocho comandos en `~/bin` con modo `700`, y los dos archivos de
+   instala los nueve comandos en `~/bin` con modo `700`, y los dos archivos de
    Fish en `~/.config/fish/conf.d/`. Luego borra el clon.
 
 Al terminar dice que **esta sesión sigue en Bash**. Para ver los cambios hay que
@@ -62,17 +62,18 @@ según el `manifest`. Es el que se usa para las actualizaciones.
 | `ciber-help` | Esta ayuda, en el teléfono. Acepta un filtro: `ciber-help ffm` |
 | `ciber-update` | Sincroniza los scripts desde GitHub sin clonar el repo, y asegura los paquetes |
 | `ffm-tui` | Vídeos: comprimir, quitar audio, copiar sin recodificar |
+| `pdf-tui` | Quita la contraseña a un PDF que ya puedes abrir, para poder compartirlo |
 | `yt-tui` | Descargas de vídeo o audio con `yt-dlp`, con menú de calidad |
 | `yt-share` | Descarga el enlace que compartes a Termux |
 | `termux-ssh` | Instala, configura, inicia y detiene el servidor SSH, en el puerto **8022** |
 | `net-tui` | Red: resumen, ping, barrido de la red local, Wake-on-LAN, diagnóstico |
 | `ssh-tui` | Conexiones SSH guardadas por alias |
 
-`ciber-help`, `ciber-update`, `ffm-tui` y `yt-tui` son menús: se ejecutan sin
-argumentos y eligen de una lista. `yt-share` y los dos de red no preguntan
-nada: los de red porque sus datos están de serie, y `yt-share` porque Android
-lo lanza sin quien pueda contestar. `ciber-help`, `ciber-update` y `yt-share`
-leen banderas.
+`ciber-help`, `ciber-update`, `ffm-tui`, `pdf-tui` y `yt-tui` son menús: se
+ejecutan sin argumentos y eligen de una lista. `yt-share` y los dos de red no
+preguntan nada: los de red porque sus datos son de serie, y `yt-share` porque
+Android lo lanza sin quien pueda contestar. `ciber-help`, `ciber-update` y
+`yt-share` leen banderas.
 
 ### `ciber-help` y `ciber-update`
 
@@ -125,6 +126,65 @@ ese archivo concreto. El menú ofrece:
 
 El preset del punto 1 es la razón de existir del script: bajar 4K a 1080p con
 un CRF concreto, sin tener que recordar el `ffmpeg` de siempre.
+
+### `pdf-tui`
+
+Quita la contraseña de un PDF que **ya puedes abrir**, para poder compartirlo.
+No es descifrado: es quitar el envoltorio de cifrado con una clave que ya se
+conoce. El contenido no se toca, pero la **firma digital queda invalidada**,
+porque un archivo firmado no puede cambiar sin romperse.
+
+Sin argumentos lista los PDF de la carpeta actual y de `~/storage/downloads`, y
+marca cuáles piden contraseña. Se elige uno, varios (`1,3 5`) o `todos`. Con un
+argumento abre ese archivo directamente.
+
+**El original no se toca nunca.** La salida es `ARCHIVO_sin_clave.pdf` en la
+misma carpeta. qpdf escribe primero en un temporal de esa misma carpeta y ese
+temporal solo se renombra si qpdf terminó bien: un fallo deja el original
+intacto y no deja un medio archivo con nombre de bueno. `--in-place` es la
+única forma de tocar el original, y hay que escribir `REEMPLAZAR`.
+
+**La contraseña nunca va en la línea de órdenes.** Es lo importante del script.
+Lo natural es `qpdf --password=CLAVE`, y es un error: la línea de órdenes es
+world-readable en `/proc` y cualquier otro proceso del teléfono la lee
+mientras dure el comando. Aquí se pide con `read -s`, se guarda solo en
+memoria y se pasa con `--password-file=-`, que la lee de la entrada estándar
+por un pipe. Por eso **no hay bandera para escribir la contraseña como
+argumento**, y es a propósito. Para el uso no interactivo está
+`--password-env`, que por defecto lee `PDFTUI_PASSWORD`:
+
+```bash
+pdf-tui informe.pdf                       # la pide, sin que se vea
+PDFTUI_PASSWORD=CLAVE pdf-tui informe.pdf  # de un script, sin prompt
+pdf-tui --out para-enviar.pdf informe.pdf  # otro nombre de salida
+pdf-tui --in-place informe.pdf             # reemplaza el original
+pdf-tui --yes --password-env MI_CLAVE *.pdf   # lote, sin preguntar nada
+```
+
+**El reintento está acotado a tres.** Con varios archivos, casi siempre es la
+misma clave y se pregunta una vez para todo el lote. Si falla, se dice "esa no
+era" y se vuelve a preguntar, hasta tres veces **por archivo**: en un lote de
+veinte, que uno se quede sin clave no puede impedir preguntar por los otros
+diecinueve. Cuando se agotan, el fallo se explica **una sola vez**, en el
+intento que ya no se repite.
+
+Tres cosas que se distinguen y no es lo mismo:
+
+| Situación | Qué hace |
+|---|---|
+| No pide contraseña para abrir | No se toca el original, no hay nada que quitar |
+| Cifrado pero se abre sin contraseña | Le quita los permisos del propietario (imprimir, copiar, editar) **sin preguntar nada**. Son los PDF "protegidos" típicos |
+| Pide contraseña para abrir | La pide y reintenta si falla |
+
+**El código 3 de qpdf no es un fallo.** qpdf sale con 3 cuando lo único que
+hubo fueron avisos. El script lo trata como éxito y enseña los avisos, porque
+a veces son la explicación de por qué un PDF concreto ha quedado raro.
+
+Al terminar pasa `qpdf --check` al resultado y dice si abre, si sigue cifrado y
+si está bien formado. Mejor enterarse ahí que cuando lo abra quien lo recibió.
+
+Hace falta `qpdf` (`pkg install qpdf`). Si falta, el script lo ofrece instalar
+igual que `ffm-tui` hace con `ffmpeg`, y ya está en la lista de paquetes.
 
 ### `yt-tui`
 
@@ -409,7 +469,7 @@ En el teléfono, todo bajo `$HOME`:
 
 | | |
 |---|---|
-| Los 8 comandos | `~/bin/`, modo `700` |
+| Los 9 comandos | `~/bin/`, modo `700` |
 | Fish: aliases y bienvenida | `~/.config/fish/conf.d/`, modo `644` |
 | Conexiones SSH | `~/.config/ssh-tui/hosts`, modo `600` |
 | Config de yt-dlp | `~/.config/yt-tui/config` |
@@ -417,11 +477,17 @@ En el teléfono, todo bajo `$HOME`:
 | Log de compartir | `~/.local/state/yt-share/ultimo.log`, modo `600` |
 | Marcas de compartir | `~/.local/state/yt-share/compartido.log`: una línea por enlace compartido |
 | Descargas y vídeos | `~/storage/downloads/` (el almacenamiento de Android) |
+| PDF sin contraseña | Junto al original, `ARCHIVO_sin_clave.pdf` (salvo con `--in-place`) |
 
 `scripts/termux/packages` incluye `termux-api`, que pone el comando
 `termux-media-scan`. La app Termux:API que hace el trabajo de verdad no está en
 ninguna lista, porque es un APK y se instala desde F-Droid o GitHub, no con
 `pkg`.
+
+`pdf-tui` **no guarda nada**: ni la contraseña, ni una lista, ni un log. La
+contraseña vive en memoria mientras dura el proceso y al salir se pierde. Es a
+propósito, porque el estado que guardara un script de este tipo se acaba
+copiando a algún lado por accidente.
 
 El `manifest` del repo es lo que dice qué archivo va dónde y con qué permisos;
 `ciber-update` lo lee, así que para agregar un comando nuevo basta una línea ahí
@@ -444,6 +510,10 @@ y el archivo en `scripts/termux/`.
 | Al compartir, la pantalla se queda en negro sin decir nada | `cat ~/.local/state/yt-share/compartido.log`. Si la marca no aparece, el teléfono no tiene esta versión: `ciber-update --yes`. Si aparece pero no la línea de `yt-share`, se quedó parado en una llamada a la API de Termux |
 | Al compartir, el vídeo sale en `~/downloads` y no en `~/storage` | Android no concedió el almacenamiento. `termux-setup-storage` y acepta el diálogo |
 | La IP local no aparece en `net-tui` | Es normal: `ip` está bloqueado por Android dentro de Termux, y por eso se detecta con Python |
-| `ciber-update` no ve cambios nuevos | Corre `ciber-update --check`: dice cuántas entradas trae el manifest. Si son menos de 11, el origen está sirviendo una copia vieja. Se comprueba con `curl -fsSL https://codeload.github.com/Ciberbago/ciber-scripts/tar.gz/refs/heads/main \| tar -xzO --wildcards '*/scripts/termux/manifest'` |
+| `pdf-tui` dice que falta qpdf | `pkg install qpdf`. Si lo ejecuta desde otro sitio que no es Termux, instálalo con el gestor de paquetes del sistema |
+| `pdf-tui` dice `invalid password` y la clave es correcta | Ninguna de las dos es la clave de apertura. Es un PDF con **clave de propietario**, que se abre sin contraseña pero bloquea imprimir, copiar y editar. El script lo detecta y le quita los permisos sin preguntar nada |
+| `pdf-tui` no pide la contraseña | Sin terminal no hay a quién preguntarla, y no se inventa. O se usa `--password-env PDFTUI_PASSWORD`, o se ejecuta desde una terminal de verdad |
+| El PDF resultante no lo abre el que lo recibe | `qpdf --check ARCHIVO_sin_clave.pdf` dice si el problema es del archivo o de quién lo abre. Si es un PDF con firma digital, la firma se invalidó al quitarle el cifrado |
+| `ciber-update` no ve cambios nuevos | Corre `ciber-update --check`: dice cuántas entradas trae el manifest. Si son menos de 12, el origen está sirviendo una copia vieja. Se comprueba con `curl -fsSL https://codeload.github.com/Ciberbago/ciber-scripts/tar.gz/refs/heads/main \| tar -xzO --wildcards '*/scripts/termux/manifest'` |
 | `ciber-update` dice "todo actualizado" y no es verdad | Sale el `Aviso: es el mismo manifiesto que la ultima vez` en la línea siguiente. Ver arriba |
 | El bootstrap no actualizó mis scripts | No es un fallo: conserva los que existen. Usa `ciber-update` |

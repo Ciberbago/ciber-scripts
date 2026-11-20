@@ -16,6 +16,10 @@ fresh-editor
 ffmpeg
 python-yt-dlp
 yt-dlp-ejs
+# Lo que hace pdf-tui: quita el cifrado de un PDF del que ya se conoce la
+# contraseña. El script lo ofrece instalar si falta, pero dejarlo aquí evita el
+# primer aviso en un teléfono recién preparado.
+qpdf
 # Aporta termux-media-scan, que mete lo descargado en la galeria. El comando
 # lo pone este paquete; la parte que de verdad indexa es la app Termux:API, que
 # es un APK aparte y hay que instalar del Play Store, de F-Droid o de GitHub.
