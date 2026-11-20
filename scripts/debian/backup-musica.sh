@@ -93,7 +93,7 @@ inicio=$(date +%s)
 # la 'l' a secas no dice nada y el codigo de salida de rclone no distingue un
 # error real de un simple "no habia cambios".
 # --stats 30s: una sincronizacion de 7 GB sin salida parece colgada.
-if rclone sync "$MUSIC_SRC" "$MUSIC_DEST" -v --stats 30s 2>&1 | sed -ne '/Transferred:/,$ p'; then
+if rclone sync "$MUSIC_SRC" "$MUSIC_DEST" --fast-list --tpslimit 5 --tpslimit-burst 5 --checkers 4 --transfers 2 -v --stats 30s 2>&1 | sed -ne '/Transferred:/,$ p'; then
   fin=$(date +%s)
   aviso "✅ Musica sincronizada: $TAM en $(( fin - inicio )) s"
   exit 0
