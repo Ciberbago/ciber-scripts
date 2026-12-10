@@ -16,11 +16,16 @@ systemd_units_dir: systemd/arch
 # Grupos extra del usuario. vboxusers lo crea el paquete virtualbox.
 ciber_extra_groups:
   - vboxusers
+  - docker
+  - render
+  - video
+  - libvirt
 
 # Variables que van a /etc/environment (KEY=VALUE, sin 'export').
 # qt5ct solo aplica aqui: es el paquete que instala el playbook de Arch.
 ciber_environment:
   QT_QPA_PLATFORMTHEME: qt5ct
+  HSA_OVERRIDE_GFX_VERSION: "10.3.0"
 
 # --- pacman.conf ---
 pacman_color: true
@@ -41,7 +46,7 @@ chaotic_key_id: "3056513887B78AEB"
 chaotic_keyserver: keyserver.ubuntu.com
 
 # --- fish ---
-fish_editor: micro
+fish_editor: fresh
 fish_plugins:
   - IlanCosman/tide@v6
   - oh-my-fish/plugin-bang-bang

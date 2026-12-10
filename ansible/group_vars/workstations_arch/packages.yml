@@ -35,20 +35,27 @@ pacman_packages:
   - btop
   - eza
   - fastfetch
+  - ffmpeg
   - fish
   - fisher
   - fzf
   - gdu
+  - github-cli
+  - inotify-tools
   - jq
   - less
-  - micro
   - nnn
   - pacman-contrib
   - pkgfile
   - opencode
+  - pyenv
   - python-tqdm
   - reflector
+  - rsync
+  - smartmontools
   - terminator
+  - tree
+  - uv
   - wget
   # 'pacman -Qi zram-generator' en la maquina real: Required By = None,
   # Install Reason = Explicitly installed. O sea que NO llega por dependencia:
@@ -64,12 +71,14 @@ pacman_packages:
   - docker-compose
 
   # --- red ---
+  - bind
   - ethtool
   - localsend
   - iperf3
   - net-tools
   - smbclient
   - tailscale
+  - tcpdump
   - traceroute
 
   # --- GNOME ---
@@ -116,6 +125,7 @@ pacman_packages:
   - imagemagick
   - libmad
   - loupe
+  - mkvtoolnix-gui
   - mpv-mpris
   - obs-studio
   - papers
@@ -124,15 +134,25 @@ pacman_packages:
   - webp-pixbuf-loader
 
   # --- graficos / AMD / juegos ---
+  - fceux
+  - gameconqueror
+  - gamemode
+  - gamescope
+  - hip-runtime-amd
+  - libretro-beetle-psx-hw
   - mangohud
   - mesa
   - prismlauncher      # antes AppImage via AM; ahora del repo extra
+  - protontricks
   - radeontop
+  - retroarch
+  - rocm-hip-runtime
   - rocm-smi-lib
   - steam
   - vulkan-radeon
 
   # --- escritorio y utilidades ---
+  - arch-wiki-docs
   - bluez
   - bluez-utils
   - extension-manager
@@ -140,8 +160,10 @@ pacman_packages:
   - firefox
   - fragments
   - resources
-  - uget
+  - sweethome3d
   - wl-clipboard
+  - xclip
+  - ydotool
 
   # --- remoto y virtualizacion ---
   - android-tools
@@ -152,23 +174,25 @@ pacman_packages:
   - virtualbox
   - virtualbox-guest-iso
 
-  # --- java ---
-  - java-runtime-common
-  - jre8-openjdk
-  - jre17-openjdk
-  - jre21-openjdk
+  # --- java (conservados para diferentes versiones de Minecraft en MCSManager) ---
+  - jdk17-openjdk
+  - jdk21-openjdk
+  - jdk25-openjdk
+  - jre8-openjdk-headless
 
 # Binarios de chaotic-aur (se instalan con pacman, sin compilar)
 chaotic_packages:
   - ani-cli
   - bibata-rainbow-cursor-theme
+  - czkawka-gui
   - fresh-editor
   - fsearch
+  - google-chrome
   - insync
   - linux-cachyos
   - linux-cachyos-headers
+  - opencode-desktop-bin
   - protonplus
-  - protontricks-git
 
 # AUR de verdad: hay que compilar
 aur_packages:
@@ -197,10 +221,8 @@ local_packages:
 # AppImages via AM
 appimage_packages:
   - blender
-  - czkawka
-  - google-chrome
   - heroic-games-launcher
-  - suyu
+  - palemoon
   - teamviewer
   - ventoy
 

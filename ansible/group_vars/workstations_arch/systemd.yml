@@ -19,6 +19,11 @@
 systemd_units_enabled:
   - gdm.service
   - bluetooth.service
+  - docker.service
+  - fstrim.timer
+  - gnome-remote-desktop.service
+  - lm_sensors.service
+  - sshd.service
   - tailscaled.service
   - reflector.timer
   - paccache.timer
@@ -32,4 +37,6 @@ systemd_units_enabled:
 systemd_units_started: []
 
 # Unidades de usuario (systemctl --user). Van en systemd/user/ del repo.
-systemd_user_units_enabled: []
+systemd_user_units_enabled:
+  - ydotool.service
+  - gnome-remote-desktop.service

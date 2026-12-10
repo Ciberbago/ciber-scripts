@@ -120,6 +120,7 @@ gnome_extensions:
   - { uuid: "quick-settings-audio-panel@rayzeq.github.io",              name: "Quick Settings Audio Panel" }
   - { uuid: "quicksettings-audio-devices-hider@marcinjahn.com",         name: "Audio Devices Hider" }
   - { uuid: "quicksettings-audio-devices-renamer@marcinjahn.com",       name: "Audio Devices Renamer" }
+  - { uuid: "tilingshell@ferrarodomenico.com",                         name: "Tiling Shell" }
 
 # Extensiones que NO estan en extensions.gnome.org y hay que compilar del repo.
 # Se clonan y se ejecuta 'build'. Con la guarda de 'uuid', si ya esta instalada
@@ -142,8 +143,12 @@ gnome_hide_apps:
   # reporta como "no instalados", el nombre real es otro: buscalo con
   #   ls /usr/share/applications | grep -iE 'lstopo|micro|fresh'
   - lstopo          # "Hardware locality lstopo", del paquete hwloc
-  - micro
   - fresh
+  - gvim
+  - ranger
+  - vim
+  - yad-icon-browser
+  - yad-settings
   - bssh
   - btop
   - bvnc
