@@ -1,4 +1,5 @@
 [global_config]
+  ask_before_closing = never
 [keybindings]
   new_tab = <Primary>t
   close_term = <Primary>w
@@ -6,23 +7,33 @@
   paste = <Primary>v
 [profiles]
   [[default]]
-    background_darkness = 0.7
+    background_darkness = 0.9
     background_type = transparent
+    background_color = "#1e1e2e"
+    foreground_color = "#cdd6f4"
     font = FiraCode Nerd Font Propo 10
     show_titlebar = False
-    palette = "#000000:#aa0000:#00aa00:#aa5500:#0000aa:#aa00aa:#00aaaa:#aaaaaa:#555555:#ff5555:#55ff55:#ffff55:#5555ff:#ff55ff:#55ffff:#ffffff"
+    palette = "#45475a:#f38ba8:#a6e3a1:#f9e2af:#89b4fa:#f5c2e7:#94e2d5:#bac2de:#585b70:#f38ba8:#a6e3a1:#f9e2af:#89b4fa:#f5c2e7:#94e2d5:#a6adc8"
     use_system_font = False
-    use_theme_colors = True
-    bold_is_bright = True
+    use_theme_colors = False
     title_hide_sizetext = True
 [layouts]
   [[default]]
-    [[[window0]]]
+    [[[child0]]]
       type = Window
       parent = ""
-      size = 900, 500
-    [[[child1]]]
+      order = 0
+      position = 24:21
+      maximised = False
+      fullscreen = False
+      size = 944, 500
+      title = ~
+      last_active_term = f41e79f9-ce8c-476e-b691-cc293687c312
+      last_active_window = True
+    [[[terminal1]]]
       type = Terminal
-      parent = window0
+      parent = child0
+      order = 0
       profile = default
+      uuid = f41e79f9-ce8c-476e-b691-cc293687c312
 [plugins]

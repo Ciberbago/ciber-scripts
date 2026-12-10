@@ -1,0 +1,597 @@
+/* 1.8.4-jm1, Firefox 157 — parche local de compatibilidad
+- Arreglado el centrado de la URLbar al enfocarla: `[breakout-extend]` ya no existe,
+  Firefox 157 usa `[popover-open]` porque la barra paso a ser un custom element <moz-urlbar>
+- Arreglado el margen vertical de las pestañas: `--tab-block-margin` fue eliminada,
+  ahora el token es `--tab-margin-block`
+- Los redondeos de las pestañas y de la URLbar son configurables
+  (--onebar-radius y --onebar-urlbar-radius)
+- Corregidos los selectores de la URLbar: `#urlbar-background` -> `.urlbar-background`,
+  `#urlbar-input-container` -> `.urlbar-input-container`
+- Mas hueco entre el ultimo boton de la barra y los controles de la ventana
+- Eliminado el borde de 0.01px que Firefox 157 dibujo encima de la barra de direcciones
+
+Basado en 1.8.4, Firefox 149
+- Fixed single-tab styling applying to grouped tabs
+- Fixed hide-all-URLbar-icons not hiding new trustpanel button (fix #32)
+- Removed broken truncate https option, you can change this in Firefox with browser.urlbar.trimURLs
+- Tried to make customize menu a little better
+*/
+
+:root {
+	--urlbar-collapsed-width: 200px;
+	--urlbar-open-width: 300px; /* Only when disable-centering-of-URLbar is enabled */
+
+	/* --- Ajustes para Firefox 157 (cambia estos valores a tu gusto) --- */
+
+	/* Alto de las pestanas Y de la barra de direcciones. El repo usa ~40px;
+	   Firefox 157 lo bajo a 32px, por eso se veian "delgadas". */
+	--onebar-bar-height: 40px;
+	/* Separacion vertical de las pestañas. */
+	--onebar-tab-margin-block: 6px;
+	/* Redondeo de las esquinas de las pestañas. Bajalo a 0 para dejarlas cuadradas. */
+	--onebar-radius: 6px;
+	/* Redondeo de la barra de direcciones. Va aparte porque la quieres tipo
+	   text box, no pill. Bajalo a 0 para dejarla totalmente cuadrada. */
+	--onebar-urlbar-radius: 4px;
+	/* Hueco entre el ultimo boton de la barra y los botones de la ventana.
+	   Poner 0 los deja pegados a la barra. */
+	--onebar-win-ctrl-gap: 6px;
+}
+
+#navigator-toolbox {
+	display: flex;
+	flex-wrap: wrap;
+	flex-direction: row;
+	position: relative !important;
+}
+
+
+/* Hide flexible spaces */
+toolbarspring,
+[id^="wrapper-customizableui-special-spring"] {
+	display: none !important;
+}
+
+
+/* Tabs */
+/* #titlebar ya no existe en Firefox 157: el menu y la barra de pestañas son
+   hijos directos de #navigator-toolbox. No hay nada que poner en cero. */
+#toolbar-menubar[inactive="true"] { /* Prevent duplicate window controls */
+	display: none !important;
+}
+#TabsToolbar {
+	display: flex !important;
+	align-items: center;
+	z-index: 1;
+}
+#TabsToolbar-customization-target {
+	display: flex !important;
+	margin-block: auto !important;
+	align-items: center;
+}
+#tabbrowser-tabs {
+	overflow: hidden !important;
+	width: 0 !important;
+	flex: 1 !important;
+}
+/* Firefox 157 bajo --tab-min-height a 32px, lo que dejaba las pestañas
+   'delgadas' dentro de una fila de ~48px. onebar ademas recortaba 2px mas con
+   `calc(var(--tab-min-height) - 2px)`. Aqui se fija un alto explicito. */
+.tabbrowser-tab {
+	min-height: var(--onebar-bar-height) !important;
+}
+.tab-background { /* Just thought it looked nicer */
+	/* --tab-block-margin fue eliminada en Firefox 157; el token actual es
+	   --tab-margin-block. Con la variable vieja caia toda la declaracion y las
+	   pestanas se quedaban sin margen, pegadas a los bordes de la barra. */
+	min-height: var(--onebar-bar-height) !important;
+	margin-block: var(--onebar-tab-margin-block) !important;
+	border-radius: var(--onebar-radius) !important;
+	box-shadow: none !important;
+	transition: background-color .2s;
+}
+
+@media -moz-pref("onebar.hide-all-tabs-button") {
+	@media not (max-width: 700px) {
+		#alltabs-button {
+			display: none !important;
+		}
+	}
+}
+
+
+/* Navigation buttons */
+@media -moz-pref("onebar.conditional-navigation-buttons") {
+	:root:not([customizing]) #back-button[disabled],
+	:root:not([customizing]) #forward-button[disabled] {
+		display: none !important;
+	}
+}
+@media not -moz-pref("onebar.disable-hiding-navigation-buttons") {
+	#urlbar-container ~ :is(#back-button, #forward-button) {
+		display: none !important;
+	}
+	/* In the customize menu */
+	:is(#wrapper-back-button, #wrapper-forward-button) {
+		opacity: 1 !important;
+	}
+	#wrapper-urlbar-container ~ :is(#wrapper-back-button, #wrapper-forward-button) {
+		opacity: .5 !important;
+	}
+
+	/* Add note in customize menu for nav buttons */
+	#customization-header::after {
+		content: "To hide the back & forward buttons, drag them to the right of the URL bar";
+		background-color: blue;
+		color: white;
+		border-radius: 4px;
+		padding: .4em .7em;
+		margin-top: 1em;
+		display: block;
+		width: max-content;
+	}
+}
+/* Customize menu */
+:root[customizing] .urlbar-input-box {
+	visibility: visible !important;
+}
+:root[customizing] .urlbar-input-box::before {
+	content: "https://";
+	margin-block: auto;
+}
+:root[customizing] #urlbar-input {
+	display: none !important;
+}
+:root[customizing] #tabbrowser-tabs,
+:root[customizing] .customization-target {
+	padding-inline: 20px;
+	transition: padding-inline .2s, margin-inline .2s;
+}
+:root[customizing] #nav-bar-customization-target {
+	margin-right: 20px;
+}
+:root[customizing] #nav-bar-customization-target {
+	border-right: 1px dashed var(--border-color-deemphasized);
+}
+:root[customizing] #tabbrowser-arrowscrollbox,
+:root[customizing] #nav-bar-customization-target {
+	border-left: 1px dashed var(--border-color-deemphasized) !important;;
+}
+:root[customizing] #TabsToolbar-customization-target {
+	padding-left: 0;
+}
+:root[customizing] #tabbrowser-tabs {
+	border-left: 0 !important;
+	padding-left: 20px !important;
+}
+:root[customizing] #tabbrowser-tabs:first-child {
+	padding-left: 40px !important;
+}
+:root[customizing] #tabbrowser-arrowscrollbox {
+	padding-left: 20px;
+}
+
+
+
+
+/* Single Tab Styling */
+@media not -moz-pref("onebar.disable-single-tab") {
+	#tabbrowser-arrowscrollbox > .tabbrowser-tab:only-of-type {
+		width: max-content !important;
+		max-width: 80% !important;
+		flex: unset !important;
+		margin-inline-end: auto !important;
+		/* --toolbar-bgcolor y --tab-selected-bgimage ya no existen en Firefox 157 */
+		--toolbar-background-color: transparent !important;
+		--tab-background-color-selected: transparent !important;
+	}
+	#tabbrowser-arrowscrollbox > .tabbrowser-tab:only-of-type .tab-text {
+		font-weight: 600 !important;
+	}
+	#tabbrowser-arrowscrollbox >  .tabbrowser-tab:only-of-type .tab-close-button,
+	#tabbrowser-tabs:not([closebuttons="activetab"]) ~ #alltabs-button {
+		display: none !important;
+	}
+	#tabbrowser-arrowscrollbox >  .tabbrowser-tab:only-of-type .tab-background {
+		opacity: 0;
+	}
+}
+
+
+
+/* Match button sizes to toolbar buttons */
+#TabsToolbar {
+	--toolbarbutton-padding-inner: 8px !important;
+}
+#TabsToolbar toolbarbutton {
+	margin: 0 !important;
+}
+
+
+#alltabs-button {
+	order: -1;
+}
+.titlebar-buttonbox-container {
+	order: -100 !important;
+}
+
+/* Toolbar */
+#nav-bar {
+	background: none !important;
+	/* Firefox 157 dibuja un borde de 0.01px en el borde superior de la barra para
+	   separarla de las pestanas. Con todo en la misma fila se ve como una raya. */
+	border-top: none !important;
+	/* Firefox 157 dejo --urlbar-height en 32px, por eso la barra se veía mas
+	   delgada que las pestañas. Se sube al mismo alto. Todos los iconos y botones
+	   de dentro se derivan de este token, asi que se escalan solos. */
+	--urlbar-height: var(--onebar-bar-height);
+	/* El panel de resultados usa un radio 2px mayor que el input (Firefox lo saca
+	   de --button-border-radius + 2px, o sea 10px). Se mantiene esa relacion. */
+	--urlbarview-border-radius: calc(var(--onebar-urlbar-radius) + 2px);
+}
+
+/* OJO: el radio de la barra hay que declararlo AQUI y no en #nav-bar.
+   Firefox define --urlbar-background-border-radius sobre `.urlbar`, que es el
+   propio #urlbar (urlbar.css). Una declaracion en un ancestro NUNCA le gana a
+   una hecha en el elemento mismo, asi que lo que se ponia en #nav-bar se
+   ignoraba y la barra se quedaba con los 10px de Firefox, de ahi que pareciera
+   una pill. `#urlbar.urlbar` tiene mas especificidad que `.urlbar`. */
+#urlbar.urlbar {
+	--urlbar-background-border-radius: var(--onebar-urlbar-radius);
+	--urlbar-border-radius: var(--onebar-urlbar-radius);
+}
+#urlbar-container {
+	width: var(--urlbar-collapsed-width) !important;
+	flex: 1 !important;
+	z-index: 10;
+	justify-content: flex-end;
+	transition: background-color .2s, width .2s, min-width .2s;
+}
+/* `:not([breakout-extend])` ya nunca excluia nada, asi que el `min-width` se
+   aplicaba tambien con la barra abierta y rompia el ancho centrado. */
+#urlbar:not([popover-open]) {
+	min-width: max-content !important;
+}
+@media not -moz-pref("onebar.disable-centering-of-URLbar") {
+	#urlbar {
+		position: relative !important;
+		top: unset !important;
+		margin-block: auto !important;
+	}
+	/* Firefox 157 elimino `[breakout-extend]`. Ahora la barra es un custom element
+	   <moz-urlbar> que marca `[popover-open]` mientras el panel de resultados esta
+	   abierto, que es el equivalente moderno.
+
+	   Se usa `fixed` y no `absolute` a proposito: `absolute` calcularia el inset
+	   contra el #nav-bar (que es `position: relative`) y 20vw se mediria sobre una
+	   barra de ~400px, dando un ancho negativo. Con `fixed` el inset se mide contra
+	   la ventana, que es lo que quiere el diseno (20% a cada lado). */
+	#urlbar[popover-open] {
+		position: fixed !important;
+		inset-inline: 20vw !important;
+		width: unset !important;
+		align-self: flex-start !important;
+	}
+}
+@media -moz-pref("onebar.disable-centering-of-URLbar") {
+	#urlbar[popover-open] .urlbar-input-box {
+		width: 400px !important;
+	}
+	#urlbar-container:focus-within, #urlbar-container:hover {
+		width: var(--urlbar-open-width) !important;
+	}
+	@media (max-width: 700px) {
+		#urlbar[popover-open] {
+			inset-inline: 15px !important;
+			width: unset !important;
+			z-index: 102 !important;
+		}
+	}
+}
+@media -moz-pref("onebar.collapse-URLbar") {
+	:root:not([customizing]) #urlbar-container:has(#urlbar:not([focused])) {
+		justify-content: flex-end;
+		width: var(--urlbar-collapsed-width) !important;
+		/* --urlbar-min-height fue eliminada en Firefox 157; --urlbar-height es el
+		   token actual. */
+		--urlbar-collapsed-width: calc(
+			var(--urlbar-height) + 2 * var(--urlbar-container-padding-block)
+		);
+		#urlbar {
+			min-width: var(--urlbar-collapsed-width) !important;
+			width: max-content !important;
+			max-width: 2000px;
+			transition: max-width .2s;
+		}
+		/* .urlbar-background es una clase en Firefox 157, no un id */
+		.urlbar-background::before {
+			content: "";
+			position: absolute;
+			inset: 0;
+			background: var(--toolbar-background-color);
+			border-radius: var(--toolbarbutton-border-radius);
+			opacity: 0;
+			z-index: -1;
+			transition: opacity .2s;
+		}
+		&:not(:hover) {
+			#urlbar {
+				max-width: var(--urlbar-collapsed-width);
+			}
+		}
+		&:hover .urlbar-background::before {
+			opacity: 1;
+		}
+		.urlbar-input-box {
+			position: absolute !important;
+			opacity: 0;
+			pointer-events: none;
+		}
+		.identity-box-button {
+			padding-inline: var(--urlbar-icon-padding) !important;
+		}
+		#identity-icon-box,
+		#tracking-protection-icon-container {
+			max-width: unset !important;
+			opacity: 1 !important;
+			padding-inline: var(--urlbar-icon-padding) !important;
+			order: 3;
+		}
+		@media (max-width: 700px) {
+			& {
+				flex: unset !important;
+				width: auto !important;
+				margin-inline-start: auto !important;
+			}
+		}
+	}
+}
+
+/* Firefox 157: el contenedor de input paso de id a clase. */
+.urlbar-input-container {
+	display: flex !important;
+}
+.urlbar-input-container > :not(.urlbar-input-box) {
+	order: 2;
+	margin: 0 !important;
+}
+.urlbar-input-box {
+	flex-grow: 1 !important;
+	padding-left: .5em !important;
+	margin-inline-start: 0 !important;;
+	width: 100px !important;
+	min-width: 50px !important;
+	transition: width .2s;
+}
+#urlbar-input:not(:focus-within) {
+	mask: linear-gradient(to right, black calc(100% - 20px), transparent);
+}
+.urlbar-background {
+	transition: border .2s;
+}
+#urlbar:hover:not([focused="true"]) > .urlbar-background {
+	--toolbar-field-border-color: var(--toolbar-field-border-color-focus);
+}
+
+/* Hide unimportant buttons until hover */
+:root {
+	--in-transition: font-size .2s, padding .2s, margin .2s, max-width .2s, opacity .2s .15s;
+	--out-transition: font-size .2s, padding .2s, margin .2s, max-width .2s, opacity .07s;
+}
+#urlbar-container:hover .urlbar-input-container > box:not(#page-action-buttons):not(.urlbar-input-box),
+#urlbar-container:hover #page-action-buttons > *,
+#urlbar-container:hover #userContext-label {
+	transition: var(--in-transition) !important;
+	max-width: 200px;
+}
+@media -moz-pref("onebar.disable-autohide-of-URLbar-icons") {
+	#urlbar-container {
+		width: var(--urlbar-open-width) !important;
+	}
+}
+@media not -moz-pref("onebar.disable-autohide-of-URLbar-icons") {
+	#urlbar-container:not(:hover) :where(
+		toolbarbutton,
+		#userContext-label,
+		#star-button-box,
+		.verifiedDomain,
+		#tracking-protection-icon-container,
+		#pageAction-urlbar-_testpilot-containers,
+		#pageActionButton,
+	) {
+		font-size: 0 !important;
+		max-width: 0 !important;
+		padding-inline: 0 !important;
+		margin-inline: 0 !important;
+		opacity: 0 !important;
+		transition: var(--out-transition) !important;
+	}
+	@media -moz-pref("onebar.hide-all-URLbar-icons") {
+		#urlbar-container:not(:hover) :where(#page-action-buttons, #identity-box) > *,
+		#urlbar-container:not(:hover) .urlbar-input-container > [role="button"] {
+			font-size: 0 !important;
+			max-width: 0 !important;
+			padding-inline: 0 !important;
+			margin-inline: 0 !important;
+			opacity: 0 !important;
+			transition: var(--out-transition) !important;
+		}
+	}
+}
+#urlbar-container #urlbar[focused="true"] .urlbar-input-container > box,
+#urlbar-container #urlbar[focused="true"] #page-action-buttons > * {
+	font-size: 0 !important;
+	max-width: 0 !important;
+	padding-inline: 0 !important;
+	margin-inline: 0 !important;
+	opacity: 0 !important;
+	transition: var(--out-transition) !important;
+}
+
+/* Other Buttons */
+
+.toolbarbutton-icon {
+	transition: background-color .1s;
+}
+
+#nav-bar #search-container {
+	min-width: 32px !important;
+	transition: min-width .2s;
+}
+
+.titlebar-spacer,
+#identity-icon-label,
+#trust-label {
+	display: none;
+}
+
+@media -moz-pref("onebar.hide-unified-extensions-button") {
+	#unified-extensions-button, #unified-extensions-button > .toolbarbutton-icon {
+		width: 0px !important;
+		padding: 0px !important;
+	}
+}
+
+/* Wrap other toolbars to bottom */
+#nav-bar ~ * {
+	width: 100vw !important;
+}
+
+
+
+
+
+/* Linux fixes, credits: https://github.com/ranmaru22/firefox-vertical-tabs/pull/39 */
+
+@media (-moz-gtk-csd-available) {
+	/* window control padding values (these don't change the size of the actual buttons, only the padding for the navbar) */
+	:root[customtitlebar] {
+		/* default button/padding size based on adw-gtk3 theme */
+		--uc-win-ctrl-btn-width: 38px;
+		--uc-win-ctrl-padding: var(--onebar-win-ctrl-gap);
+	}
+
+	:root[customtitlebar][lwtheme] {
+		/* seperate values for when using a theme, based on the Firefox defaults */
+		--uc-win-ctrl-btn-width: 38px;
+		--uc-win-ctrl-padding: var(--onebar-win-ctrl-gap);
+	}
+	
+	/* setting the padding value for all button combinations */
+	@media (-moz-gtk-csd-minimize-button),
+	(-moz-gtk-csd-maximize-button),
+	(-moz-gtk-csd-close-button) {
+		#navigator-toolbox {
+			--uc-navbar-padding: calc(var(--uc-win-ctrl-btn-width) * 1);
+		}
+	}
+	
+	@media (-moz-gtk-csd-minimize-button) and (-moz-gtk-csd-maximize-button),
+	(-moz-gtk-csd-minimize-button) and (-moz-gtk-csd-close-button),
+	(-moz-gtk-csd-maximize-button) and (-moz-gtk-csd-close-button) {
+		#navigator-toolbox {
+			--uc-navbar-padding: calc(var(--uc-win-ctrl-btn-width) * 2);
+		}
+	}
+	
+	@media (-moz-gtk-csd-minimize-button) and (-moz-gtk-csd-maximize-button) and (-moz-gtk-csd-close-button) {
+		#navigator-toolbox {
+			--uc-navbar-padding: calc(var(--uc-win-ctrl-btn-width) * 3);
+		}
+	}
+
+	/* only applies padding/positioning if there is 1 or more buttons */
+	@media (-moz-gtk-csd-minimize-button),
+	(-moz-gtk-csd-maximize-button),
+	(-moz-gtk-csd-close-button) {
+		.titlebar-buttonbox-container {
+			left: 0;
+			position: absolute;
+			display: block;
+			z-index: 101;
+		}
+		@media (-moz-gtk-csd-reversed-placement) {
+			#TabsToolbar {
+				padding-left: calc(var(--uc-navbar-padding, 0) + var(--uc-win-ctrl-padding)) !important;
+			}
+		}
+		/* window controls on the right */
+		@media not (-moz-gtk-csd-reversed-placement) {
+			#nav-bar {
+				padding-right: calc(var(--uc-navbar-padding, 0) + var(--uc-win-ctrl-padding)) !important;
+			}
+			.titlebar-buttonbox-container {
+				right: 0;
+				left: unset;
+			}
+		}
+		.toolbar-items {
+			max-width: calc(100vw - (
+			  var(--uc-navbar-padding, 0) + var(--uc-win-ctrl-padding)
+			));
+		}
+	}
+}
+
+/* MacOS fixes */
+@media (-moz-platform: macos) {
+	.titlebar-buttonbox-container {
+		margin-right: 10px;
+	}
+}
+
+/* Windows OS fixes */
+@media (-moz-platform: windows-win10), (-moz-platform: windows) {
+	/* Unsure if same attribute changed on windows, 
+		would like confirmation or someone to fix */
+	:root[tabsintitlebar], :root[customtitlebar] {
+		--uc-window-control-width: 137px;
+		--uc-win-ctrl-padding: 12px;
+	}
+
+	#nav-bar {
+		padding-right: calc(var(--uc-window-control-width) + var(--uc-win-ctrl-padding)) !important;
+	}
+	.titlebar-buttonbox-container {
+		top: 0 !important;
+		right: 0 !important;
+		height: calc(var(--tab-min-height) + var(--toolbarbutton-padding-outer));
+		position: absolute !important;
+		z-index: 101 !important;
+		max-height: 100%;
+	}
+	.toolbar-items {
+		max-width: calc(100vw - var(--uc-window-control-width)) !important;
+	}
+
+	/* Hide window buttons in fullscreen */
+	#navigator-toolbox[style*="margin-top: -"] .titlebar-buttonbox-container,
+	[inDOMFullscreen="true"] .titlebar-buttonbox-container {
+		transform: translateY(-100px)
+	}
+
+}
+
+/* Small window */
+
+@media (max-width: 700px) {
+	#nav-bar {
+		width: 0 !important;
+		flex-grow: 999;
+		/* --toolbarbutton-outer-padding / --toolbar-start-end-padding fueron
+		   eliminadas en Firefox 157; --toolbarbutton-padding-outer es el token
+		   actual y ya vale 0 aqui. */
+		--toolbarbutton-padding-outer: 0px;
+		--toolbar-padding-inline: 0px;
+	}
+	#TabsToolbar {
+		min-width: unset !important;
+	}
+	#tabbrowser-tabs {
+		display: none !important;
+	}
+	#urlbar[popover-open] {
+		inset-inline: 15px !important;
+		z-index: 102 !important;
+	}
+}

@@ -1,7 +1,8 @@
 if status is-interactive
     # Commands to run in interactive sessions can go here
     echo ""
-    fastfetch --config /usr/share/fastfetch/presets/neofetch.jsonc
+    fastfetch --config paleofetch.jsonc --logo arch2
     set fish_greeting ""
-    set -gx EDITOR micro
 end
+
+[ -s "$HOME/.jabba/jabba.fish" ]; and source "$HOME/.jabba/jabba.fish"
