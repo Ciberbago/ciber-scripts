@@ -281,12 +281,12 @@
       ansible.builtin.debug:
         msg:
           fallaron: >-
-            {{ yay_result.results | rejectattr('rc', 'equalto', 0)
-               | map(attribute='item.item') | list }}
+            {{ yay_result.results | default([]) | selectattr('rc', 'defined')
+               | rejectattr('rc', 'equalto', 0) | map(attribute='item.item') | list }}
           que_hacer: >-
             Busca el nombre correcto con 'yay -Ss <termino>'. Si el paquete ya no
             existe, quitalo de aur_packages en packages.yml.
-      when: yay_result.results | rejectattr('rc', 'equalto', 0) | list | length > 0
+      when: yay_result.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list | length > 0
 
     # --- PKGBUILDs del repo ---
 
@@ -339,14 +339,14 @@
       ansible.builtin.debug:
         msg:
           fallaron: >-
-            {{ localpkg_build.results | default([]) | rejectattr('rc', 'equalto', 0)
-               | map(attribute='item.item') | list }}
+            {{ localpkg_build.results | default([]) | selectattr('rc', 'defined')
+               | rejectattr('rc', 'equalto', 0) | map(attribute='item.item') | list }}
           que_hacer: >-
             Para ver el error completo, en la maquina:
             cd /tmp/ciber-pkg-<nombre> && makepkg -si
             (ese directorio se borra al final de cada corrida, vuelve a copiarlo
             desde {{ local_packages_dir }}/ del repo)
-      when: localpkg_build.results | default([]) | rejectattr('rc', 'equalto', 0) | list | length > 0
+      when: localpkg_build.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list | length > 0
 
   always:
     - name: Retirar el permiso NOPASSWD

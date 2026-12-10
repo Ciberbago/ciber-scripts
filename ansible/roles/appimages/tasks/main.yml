@@ -92,6 +92,15 @@
     - appman_cfg.stat.exists
     - (appman_cfg_raw.content | b64decode | trim) != (appimage_install_path | expanduser)
 
+- name: Crear el directorio de instalacion de AppImages
+  # AM 9.x comprueba permiso de escritura sobre la ruta antes de instalar; si
+  # el directorio todavia no existe, falla con "You don't have write access".
+  ansible.builtin.file:
+    path: "{{ appimage_install_path | expanduser }}"
+    state: directory
+    mode: "0755"
+  become: false
+
 # --- Instalacion ---
 
 - name: Ver que AppImages ya estan instaladas

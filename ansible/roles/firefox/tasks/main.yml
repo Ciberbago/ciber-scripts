@@ -61,9 +61,9 @@
     mode: "0644"
   become: false
 
-- name: Crear la carpeta chrome
+- name: Crear la carpeta chrome/onebar
   ansible.builtin.file:
-    path: "{{ ff_profile_path }}/chrome"
+    path: "{{ ff_profile_path }}/chrome/onebar"
     state: directory
     mode: "0755"
   become: false
@@ -75,13 +75,11 @@
     mode: "0644"
   become: false
 
-- name: Clonar firefox-onebar
-  # 'git clone' fallaba si el directorio ya existia; el modulo git hace pull.
-  ansible.builtin.git:
-    repo: "{{ firefox_onebar_repo }}"
-    dest: "{{ ff_profile_path }}/chrome/onebar"
-    depth: 1
-    version: "{{ firefox_onebar_version }}"
+- name: Instalar onebar.css (parcheado para Firefox 157+)
+  ansible.builtin.copy:
+    src: "{{ ciber_repo_root }}/dotfiles/arch/onebar.css"
+    dest: "{{ ff_profile_path }}/chrome/onebar/onebar.css"
+    mode: "0644"
   become: false
 
 - name: Marcar el perfil como default
