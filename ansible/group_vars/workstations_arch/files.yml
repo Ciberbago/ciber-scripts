@@ -92,6 +92,13 @@ cli_tools:
       de donde sale cada montaje (del fstab, de un archivo de unidad, o de un
       programa) y la de permisos si de verdad puedes escribir, no lo que parece.
       Para cuando algo no monta y no sabes por que. Con sudo.
+  - src: scripts/arch/ciber-dash.py
+    dest: /usr/local/bin/ciber-dash
+    desc: >-
+      Levanta un mini dashboard web local (http://127.0.0.1:8765) con todas las
+      personalizaciones declaradas en Ansible para Arch Linux (comandos, alias,
+      paquetes, servicios systemd, GNOME, atajos y dotfiles) y su estado en
+      vivo. Usa --no-open para no abrir navegador o --json para volcar datos.
 
 # --- Scripts de Nautilus (menu contextual del explorador) ---
 nautilus_scripts:
