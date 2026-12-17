@@ -885,20 +885,33 @@ def make_handler(repo: Path):
     return DashboardHandler
 
 
-def bind_server(port: int, repo: Path) -> ThreadingHTTPServer:
+def bind_server(host: str, port: int, repo: Path) -> ThreadingHTTPServer:
     handler = make_handler(repo)
     for candidate in (port, 0):
         try:
-            return ThreadingHTTPServer(("127.0.0.1", candidate), handler)
+            return ThreadingHTTPServer((host, candidate), handler)
         except OSError:
             if candidate == 0:
                 raise
     raise RuntimeError("No se pudo abrir un puerto local")
 
 
+def get_listen_urls(host: str, port: int) -> list[str]:
+    if host not in ("0.0.0.0", "::"):
+        return [f"http://{host}:{port}"]
+    urls = [f"http://127.0.0.1:{port}"]
+    rc, out = run_cmd(["hostname", "-I"], timeout=2.0)
+    if rc == 0 and out:
+        for ip in out.split():
+            if ":" not in ip and ip != "127.0.0.1":
+                urls.append(f"http://{ip}:{port}")
+    return urls
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Dashboard web local de ciber-scripts (Arch Linux)")
     parser.add_argument("--repo", help="Ruta al repositorio ciber-scripts")
+    parser.add_argument("--bind", default="0.0.0.0", help="IP de escucha (default 0.0.0.0 para LAN/Tailscale)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Puerto local (default 8765)")
     parser.add_argument("--no-open", action="store_true", help="No abrir el navegador automaticamente")
     parser.add_argument("--json", action="store_true", help="Imprimir el JSON de estado y salir")
@@ -914,14 +927,16 @@ def main() -> int:
         print(json.dumps(collect_dashboard_data(repo), ensure_ascii=False, indent=2))
         return 0
 
-    server = bind_server(args.port, repo)
+    server = bind_server(args.bind, args.port, repo)
     actual_port = server.server_address[1]
-    url = f"http://127.0.0.1:{actual_port}"
-    print(f"ciber-dash escuchando en {url}  (repo: {repo})")
+    urls = get_listen_urls(args.bind, actual_port)
+    print(f"ciber-dash escuchando en {args.bind}:{actual_port}  (repo: {repo})")
+    for u in urls:
+        print(f"  -> {u}")
     print("Presiona Ctrl+C para salir.")
 
     if not args.no_open:
-        threading.Timer(0.3, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.3, lambda: webbrowser.open(urls[0])).start()
 
     try:
         server.serve_forever()
