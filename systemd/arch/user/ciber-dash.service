@@ -1,0 +1,12 @@
+[Unit]
+Description=ciber-dash - Dashboard web local de personalizaciones (Arch Linux)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ciber-dash --no-open
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

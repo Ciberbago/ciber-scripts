@@ -40,3 +40,4 @@ systemd_units_started: []
 systemd_user_units_enabled:
   - ydotool.service
   - gnome-remote-desktop.service
+  - ciber-dash.service

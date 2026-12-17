@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlparse
 import webbrowser
 
 try:
@@ -114,6 +115,107 @@ def get_installed_pacman() -> dict[str, str]:
         if len(parts) == 2:
             pkgs[parts[0]] = parts[1]
     return pkgs
+
+
+def get_explicit_pacman() -> set[str]:
+    rc, out = run_cmd(["pacman", "-Qqe"], timeout=4.0)
+    if rc != 0 or not out:
+        return set()
+    return {line.strip() for line in out.splitlines() if line.strip()}
+
+
+def get_dconf_live() -> dict[str, str]:
+    """Lee todas las claves dconf activas de una sola llamada."""
+    if not shutil.which("dconf"):
+        return {}
+    rc, out = run_cmd(["dconf", "dump", "/"], timeout=3.0)
+    if rc != 0 or not out:
+        return {}
+    values: dict[str, str] = {}
+    section = ""
+    for line in out.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            sec = stripped[1:-1].strip("/")
+            section = f"/{sec}/" if sec else "/"
+            continue
+        if "=" in line and section:
+            key, val = line.split("=", 1)
+            values[f"{section}{key.strip()}"] = val.strip()
+    return values
+
+
+def get_mounts() -> list[dict]:
+    if not shutil.which("findmnt"):
+        return []
+    rc, out = run_cmd(
+        ["findmnt", "-J", "-l", "-o", "TARGET,SOURCE,FSTYPE,SIZE,USED,AVAIL,USE%"],
+        timeout=3.0,
+    )
+    if rc != 0 or not out:
+        return []
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+
+    ignored_fs = {
+        "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup2",
+        "efivarfs", "pstore", "bpf", "tracefs", "debugfs", "securityfs",
+        "hugetlbfs", "mqueue", "ramfs", "fusectl", "configfs", "binfmt_misc",
+    }
+    mounts: list[dict] = []
+    for fs in data.get("filesystems", []) or []:
+        target = fs.get("target", "")
+        fstype = fs.get("fstype", "")
+        if fstype in ignored_fs and not target.startswith("/run/media/"):
+            continue
+        mounts.append(
+            {
+                "target": target,
+                "source": fs.get("source", ""),
+                "fstype": fstype,
+                "size": fs.get("size", "") or "-",
+                "used": fs.get("used", "") or "-",
+                "avail": fs.get("avail", "") or "-",
+                "use_pct": fs.get("use%", "") or "-",
+                "is_nas": "/run/media/nas" in target or fstype in ("cifs", "nfs", "nfs4"),
+            }
+        )
+    return mounts
+
+
+def get_hide_apps_status(apps: list[str]) -> list[dict]:
+    items: list[dict] = []
+    for app in apps:
+        local_desktop = Path(f"/usr/local/share/applications/{app}.desktop")
+        sys_desktop = Path(f"/usr/share/applications/{app}.desktop")
+        hidden = False
+        if local_desktop.is_file():
+            try:
+                hidden = "Hidden=true" in local_desktop.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                pass
+        items.append(
+            {
+                "name": app,
+                "installed": sys_desktop.is_file(),
+                "hidden": hidden,
+            }
+        )
+    return items
+
+
+def get_firefox_info(gvars: dict) -> dict:
+    profile = gvars.get("firefox_profile_name", "jaime")
+    user_js = Path.home() / ".config" / "firefoxuser.js"
+    return {
+        "profile_name": profile,
+        "user_js_exists": user_js.is_file(),
+        "mozilla_dir_exists": (Path.home() / ".mozilla" / "firefox").is_dir(),
+    }
 
 
 def get_systemd_states(units: list[str]) -> dict[str, dict[str, str]]:
@@ -269,6 +371,13 @@ def collect_dashboard_data(repo: Path) -> dict:
         still_there = name in installed_pkgs if has_pacman else None
         removed_pkgs.append({"name": name, "still_installed": still_there})
 
+    declared_pacman = {p["name"] for p in packages if p["source"] != "appimage"}
+    explicit_pkgs = get_explicit_pacman() if has_pacman else set()
+    drift_packages = [
+        {"name": name, "version": installed_pkgs.get(name, "")}
+        for name in sorted(explicit_pkgs - declared_pacman)
+    ]
+
     # --- Comandos CLI ---
     cli_tools: list[dict] = []
     for tool in gvars.get("cli_tools", []) or []:
@@ -338,7 +447,10 @@ def collect_dashboard_data(repo: Path) -> dict:
     # --- GNOME ---
     installed_exts = get_installed_gnome_extensions()
     extensions: list[dict] = []
-    for ext in gvars.get("gnome_extensions", []) or []:
+    for ext in [
+        *(gvars.get("gnome_extensions", []) or []),
+        *(gvars.get("gnome_extensions_git", []) or []),
+    ]:
         uuid = ext.get("uuid", "")
         extensions.append(
             {
@@ -348,15 +460,28 @@ def collect_dashboard_data(repo: Path) -> dict:
             }
         )
 
-    dconf_keys = [
-        {"key": item.get("key", ""), "value": item.get("value", "")}
-        for item in (gvars.get("gnome_dconf", []) or [])
-    ]
+    live_dconf = get_dconf_live()
+    dconf_keys = []
+    for item in gvars.get("gnome_dconf", []) or []:
+        key = item.get("key", "")
+        expected = str(item.get("value", ""))
+        live_val = live_dconf.get(key)
+        dconf_keys.append(
+            {
+                "key": key,
+                "value": expected,
+                "live": live_val,
+                "matches": (live_val == expected) if live_val is not None else None,
+            }
+        )
     dconf_loads = [
         {"path": item.get("path", ""), "src": item.get("src", "")}
         for item in (gvars.get("gnome_dconf_loads", []) or [])
     ]
     custom_shortcuts = parse_custom_keybindings(repo)
+    hide_apps = get_hide_apps_status(gvars.get("gnome_hide_apps", []) or [])
+    firefox_info = get_firefox_info(gvars)
+    mounts = get_mounts()
 
     # --- Fish / Shell ---
     aliases = [
@@ -387,14 +512,18 @@ def collect_dashboard_data(repo: Path) -> dict:
         "summary": get_system_summary(repo, gvars),
         "cli_tools": cli_tools,
         "packages": packages,
+        "drift_packages": drift_packages,
         "removed_packages": removed_pkgs,
         "systemd_units": systemd_units,
         "files": files,
+        "mounts": mounts,
         "gnome": {
             "extensions": extensions,
             "dconf": dconf_keys,
             "dconf_loads": dconf_loads,
             "custom_shortcuts": custom_shortcuts,
+            "hide_apps": hide_apps,
+            "firefox": firefox_info,
         },
         "shell": {
             "aliases": aliases,
@@ -526,6 +655,25 @@ HTML_PAGE = r"""<!doctype html>
       white-space: pre-wrap; word-break: break-word;
     }
     .empty { color: var(--muted); padding: 24px; text-align: center; background: var(--surface); border-radius: 10px; border: 1px dashed var(--border); }
+    .clickable { cursor: pointer; }
+    .clickable:hover { border-color: var(--accent); background: var(--surface-2); }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: min(920px, 100%); max-height: 85vh; display: flex; flex-direction: column;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+    }
+    .modal-body {
+      margin: 0; padding: 16px; overflow: auto; font-family: var(--mono); font-size: 0.82rem;
+      white-space: pre-wrap; word-break: break-word; color: var(--text);
+    }
   </style>
 </head>
 <body>
@@ -553,6 +701,16 @@ HTML_PAGE = r"""<!doctype html>
     <main id="content"></main>
   </div>
 
+  <div class="modal-backdrop" id="file-modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <code id="modal-title">archivo</code>
+        <button class="btn" id="modal-close">Cerrar (Esc)</button>
+      </div>
+      <pre class="modal-body" id="modal-body"></pre>
+    </div>
+  </div>
+
   <script>
     const TABS = [
       { id: "all", label: "Todo" },
@@ -561,6 +719,7 @@ HTML_PAGE = r"""<!doctype html>
       { id: "systemd", label: "Systemd" },
       { id: "gnome", label: "GNOME y Atajos" },
       { id: "packages", label: "Paquetes" },
+      { id: "mounts", label: "Discos y NAS" },
       { id: "files", label: "Dotfiles y /etc" },
       { id: "system", label: "Boot y Recetas" },
     ];
@@ -611,6 +770,7 @@ HTML_PAGE = r"""<!doctype html>
       document.getElementById("alerts").innerHTML = alerts.map((a) => `<div class="alert">${a}</div>`).join("");
 
       const pkgInstalled = DATA.packages.filter((p) => p.installed === true).length;
+      const driftCount = (DATA.drift_packages || []).length;
       const sysActive = DATA.systemd_units.filter((u) => u.active === "active").length;
       const filesOk = DATA.files.filter((f) => f.exists).length;
 
@@ -618,7 +778,7 @@ HTML_PAGE = r"""<!doctype html>
         <div class="stat"><div class="label">Comandos CLI</div><div class="val">${DATA.cli_tools.length}</div></div>
         <div class="stat"><div class="label">Alias / Funciones Fish</div><div class="val">${DATA.shell.aliases.length + DATA.shell.functions.length}</div></div>
         <div class="stat"><div class="label">Unidades Systemd</div><div class="val">${sysActive}/${DATA.systemd_units.length} activas</div></div>
-        <div class="stat"><div class="label">Paquetes instalados</div><div class="val">${pkgInstalled}/${DATA.packages.length}</div></div>
+        <div class="stat"><div class="label">Paquetes (repo / a mano)</div><div class="val">${pkgInstalled}/${DATA.packages.length} · +${driftCount}</div></div>
         <div class="stat"><div class="label">Extensiones GNOME</div><div class="val">${DATA.gnome.extensions.length}</div></div>
         <div class="stat"><div class="label">Dotfiles y /etc</div><div class="val">${filesOk}/${DATA.files.length}</div></div>
       `;
@@ -639,6 +799,7 @@ HTML_PAGE = r"""<!doctype html>
       if (show("systemd")) parts.push(renderSystemd());
       if (show("gnome")) parts.push(renderGnome());
       if (show("packages")) parts.push(renderPackages());
+      if (show("mounts")) parts.push(renderMounts());
       if (show("files")) parts.push(renderFiles());
       if (show("system")) parts.push(renderSystem());
 
@@ -654,7 +815,7 @@ HTML_PAGE = r"""<!doctype html>
           <h2>Comandos instalados (${items.length})</h2>
           <div class="grid">
             ${items.map((t) => `
-              <div class="card">
+              <div class="card clickable" onclick="openFile('${esc(t.src)}')">
                 <div class="card-top">
                   <span class="title">${esc(t.name)}</span>
                   ${t.installed ? badge("instalado", "ok") : badge("no en PATH", "warn")}
@@ -722,11 +883,24 @@ HTML_PAGE = r"""<!doctype html>
     function renderGnome() {
       const exts = DATA.gnome.extensions.filter((e) => matches(e.name, e.uuid));
       const shortcuts = DATA.gnome.custom_shortcuts.filter((s) => matches(s.name, s.binding, s.command));
-      const dconf = DATA.gnome.dconf.filter((d) => matches(d.key, d.value));
-      if (!exts.length && !shortcuts.length && !dconf.length) return "";
+      const dconf = DATA.gnome.dconf.filter((d) => matches(d.key, d.value, d.live));
+      const hideApps = (DATA.gnome.hide_apps || []).filter((a) => matches(a.name));
+      const ff = DATA.gnome.firefox || {};
+      const showFf = matches("firefox", ff.profile_name, "firefoxuser.js");
+      if (!exts.length && !shortcuts.length && !dconf.length && !hideApps.length && !showFf) return "";
       return `
         <section class="section">
-          <h2>GNOME: Extensiones (${exts.length}), Atajos (${shortcuts.length}) y dconf (${dconf.length})</h2>
+          <h2>GNOME, Firefox y Apps ocultas</h2>
+          ${showFf ? `
+            <div class="grid" style="margin-bottom: 12px;">
+              <div class="card">
+                <div class="card-top">
+                  <span class="title">Firefox (perfil: ${esc(ff.profile_name || "jaime")})</span>
+                  ${ff.user_js_exists ? badge("user.js presente", "ok") : badge("user.js falta", "warn")}
+                </div>
+                <div class="path">dotfiles/arch/firefoxuser.js &rarr; ~/.config/firefoxuser.js</div>
+              </div>
+            </div>` : ""}
           ${exts.length ? `
             <div class="grid" style="margin-bottom: 12px;">
               ${exts.map((e) => `
@@ -753,31 +927,74 @@ HTML_PAGE = r"""<!doctype html>
               </tbody>
             </table>` : ""}
           ${dconf.length ? `
-            <table>
-              <thead><tr><th>Clave dconf</th><th>Valor</th></tr></thead>
+            <table style="margin-bottom: 12px;">
+              <thead><tr><th>Clave dconf</th><th>Esperado</th><th>En vivo</th></tr></thead>
               <tbody>
                 ${dconf.map((d) => `
-                  <tr><td><code>${esc(d.key)}</code></td><td><code>${esc(d.value)}</code></td></tr>
+                  <tr>
+                    <td><code>${esc(d.key)}</code></td>
+                    <td><code>${esc(d.value)}</code></td>
+                    <td>${d.matches === true ? badge("coincide", "ok") : (d.matches === false ? badge("difiere: " + (d.live ?? ""), "warn") : badge("sin sesion", "neutral"))}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>` : ""}
+          ${hideApps.length ? `
+            <div class="card">
+              <div class="card-top"><span class="title">Apps ocultas de la rejilla (${hideApps.length})</span>${badge("hide_apps", "neutral")}</div>
+              <div class="desc">${hideApps.map((a) => `${esc(a.name)} (${a.hidden ? "oculta" : (a.installed ? "sin ocultar" : "no instalada")})`).join(" · ")}</div>
+            </div>` : ""}
+        </section>`;
+    }
+
+    function renderPackages() {
+      const items = DATA.packages.filter((p) => matches(p.name, p.source_label, p.version));
+      const drift = (DATA.drift_packages || []).filter((p) => matches(p.name, p.version, "manual", "drift"));
+      if (!items.length && !drift.length) return "";
+      return `
+        <section class="section">
+          <h2>Paquetes declarados (${items.length})</h2>
+          ${items.length ? `
+            <table style="margin-bottom: 14px;">
+              <thead><tr><th>Paquete</th><th>Origen</th><th>Estado</th></tr></thead>
+              <tbody>
+                ${items.map((p) => `
+                  <tr>
+                    <td><code>${esc(p.name)}</code></td>
+                    <td>${esc(p.source_label)}</td>
+                    <td>${p.installed === true ? badge(p.version || "instalado", "ok") : (p.installed === false ? badge("no instalado", "warn") : badge("sin pacman", "neutral"))}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>` : ""}
+          ${drift.length ? `
+            <h2>Instalados a mano (no en packages.yml: ${drift.length})</h2>
+            <table>
+              <thead><tr><th>Paquete (pacman -Qqe)</th><th>Version</th></tr></thead>
+              <tbody>
+                ${drift.map((p) => `
+                  <tr><td><code>${esc(p.name)}</code></td><td>${badge(p.version || "instalado", "warn")}</td></tr>
                 `).join("")}
               </tbody>
             </table>` : ""}
         </section>`;
     }
 
-    function renderPackages() {
-      const items = DATA.packages.filter((p) => matches(p.name, p.source_label, p.version));
+    function renderMounts() {
+      const items = (DATA.mounts || []).filter((m) => matches(m.target, m.source, m.fstype, m.is_nas ? "nas" : ""));
       if (!items.length) return "";
       return `
         <section class="section">
-          <h2>Paquetes declarados (${items.length})</h2>
+          <h2>Discos, montajes y NAS (${items.length})</h2>
           <table>
-            <thead><tr><th>Paquete</th><th>Origen</th><th>Estado</th></tr></thead>
+            <thead><tr><th>Punto de montaje</th><th>Origen</th><th>FS</th><th>Uso</th></tr></thead>
             <tbody>
-              ${items.map((p) => `
+              ${items.map((m) => `
                 <tr>
-                  <td><code>${esc(p.name)}</code></td>
-                  <td>${esc(p.source_label)}</td>
-                  <td>${p.installed === true ? badge(p.version || "instalado", "ok") : (p.installed === false ? badge("no instalado", "warn") : badge("sin pacman", "neutral"))}</td>
+                  <td><code>${esc(m.target)}</code> ${m.is_nas ? badge("NAS", "ok") : ""}</td>
+                  <td><code>${esc(m.source)}</code></td>
+                  <td>${badge(m.fstype, "neutral")}</td>
+                  <td>${esc(m.used)} / ${esc(m.size)} (${esc(m.use_pct)})</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -790,12 +1007,12 @@ HTML_PAGE = r"""<!doctype html>
       if (!items.length) return "";
       return `
         <section class="section">
-          <h2>Dotfiles y archivos de sistema (${items.length})</h2>
+          <h2>Dotfiles y archivos de sistema (${items.length} · clic para ver)</h2>
           <table>
             <thead><tr><th>Tipo</th><th>Origen en repo</th><th>Destino</th><th>En disco</th></tr></thead>
             <tbody>
               ${items.map((f) => `
-                <tr>
+                <tr class="clickable" onclick="openFile('${esc(f.src)}')">
                   <td>${badge(f.kind, "neutral")}</td>
                   <td><code>${esc(f.src)}</code></td>
                   <td><code>${esc(f.dest)}</code></td>
@@ -836,12 +1053,35 @@ HTML_PAGE = r"""<!doctype html>
         </section>`;
     }
 
+    async function openFile(relPath) {
+      if (!relPath) return;
+      document.getElementById("modal-title").textContent = relPath;
+      document.getElementById("modal-body").textContent = "Cargando...";
+      document.getElementById("file-modal").classList.add("open");
+      try {
+        const res = await fetch("/api/file?path=" + encodeURIComponent(relPath));
+        if (!res.ok) throw new Error("No se pudo leer el archivo");
+        document.getElementById("modal-body").textContent = await res.text();
+      } catch (err) {
+        document.getElementById("modal-body").textContent = String(err);
+      }
+    }
+
+    function closeModal() {
+      document.getElementById("file-modal").classList.remove("open");
+    }
+
+    document.getElementById("modal-close").addEventListener("click", closeModal);
+    document.getElementById("file-modal").addEventListener("click", (e) => {
+      if (e.target.id === "file-modal") closeModal();
+    });
     document.getElementById("search").addEventListener("input", (e) => {
       QUERY = e.target.value.trim();
       render();
     });
     document.getElementById("refresh-btn").addEventListener("click", loadData);
     document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeModal();
       if (e.key === "/" && document.activeElement.id !== "search") {
         e.preventDefault();
         document.getElementById("search").focus();
@@ -861,7 +1101,8 @@ def make_handler(repo: Path):
             return
 
         def do_GET(self) -> None:
-            if self.path in ("/", "/index.html"):
+            parsed = urlparse(self.path)
+            if parsed.path in ("/", "/index.html"):
                 body = HTML_PAGE.encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -870,7 +1111,7 @@ def make_handler(repo: Path):
                 self.wfile.write(body)
                 return
 
-            if self.path == "/api/data":
+            if parsed.path == "/api/data":
                 payload = json.dumps(collect_dashboard_data(repo), ensure_ascii=False).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -878,6 +1119,21 @@ def make_handler(repo: Path):
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
+                return
+
+            if parsed.path == "/api/file":
+                rel = parse_qs(parsed.query).get("path", [""])[0]
+                target = (repo / rel).resolve()
+                repo_resolved = repo.resolve()
+                if not rel or not target.is_relative_to(repo_resolved) or not target.is_file():
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                content = target.read_bytes()[:131072].decode("utf-8", errors="replace").encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND)
